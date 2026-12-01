@@ -137,10 +137,10 @@ def fill(text: str, values: dict, where: str) -> str:
 def tier_table(roles: list, flavour: str) -> str:
     rows = ["| Tier | Agent | Model | Effort | Forms | Classes |", "| --- | --- | --- | --- | ---: | --- |"]
     for r in roles:
-        if r["template"] not in ("matcher", "iop-matcher"):
+        if r["template"] not in ("matcher", "iop-matcher", "cw-matcher"):
             continue
         extra = ""
-        if r["template"] == "iop-matcher":
+        if r["template"] in ("iop-matcher", "cw-matcher"):
             if r.get("next"):
                 nxt = next(x for x in roles if x["id"] == r["next"])
                 extra = f"; escalates to {nxt.get('tier', nxt['id'])}"
@@ -152,9 +152,13 @@ def tier_table(roles: list, flavour: str) -> str:
 
 
 def next_tier_text(role: dict, by_id: dict, flavour: str) -> str:
-    if role["template"] not in ("matcher", "iop-matcher"):
+    if role["template"] not in ("matcher", "iop-matcher", "cw-matcher"):
         return ""
     if not role.get("next"):
+        if role["template"] == "cw-matcher":
+            return ("there is no CodeWarrior tier above you (the EE matchers compile with ee-gcc): the orchestrator "
+                    "may relaunch you once with a changed hypothesis and budget left, otherwise the function is "
+                    "recorded with its next actions, so write the most concrete ones you can")
         if role["template"] == "iop-matcher":
             return ("there is no IOP tier above you (the EE matchers judge only match_kit sandboxes): the orchestrator "
                     "may relaunch you once with a changed hypothesis and budget left, otherwise the function is "

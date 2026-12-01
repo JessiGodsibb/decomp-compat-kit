@@ -1,8 +1,10 @@
 # CodeWarrior for PlayStation, read for the PS2 titles it explains
 
-Two of the six games in `docs/CORPUS.md` were built with Metrowerks CodeWarrior
-(Silent Hill 2, Yakuza), and the kit knew that only from a `.comment` string and
-an `MWo3` header it could not fully read. This file was written from the direct
+Two of the first six games in `docs/CORPUS.md` were built with Metrowerks
+CodeWarrior (Silent Hill 2, Yakuza), and the kit knew that only from a `.comment`
+string and an `MWo3` header it could not fully read. (A third, Wild Arms 4,
+came later and is where the kit first compiled a match with it: §2, §8 and
+`docs/CODEWARRIOR-PLAYBOOK.md`.) This file was written from the direct
 ancestor of the PS2 product, which was read first: **CodeWarrior for PlayStation Release 4 (1998) and Release 5 (1999)**,
 the PS1 product, on the Internet Archive item `CodeWarriorForPlayStation` (two
 redump images, raw 2352-byte sectors). The same Metrowerks MIPS back end,
@@ -122,6 +124,21 @@ after the file image and runs the initializers between the two pointers.
 `memset(addr + fileSize, 0, header->bssSize)`, because from R5 on the `.bss`
 is no longer stored in the file ("fast-loading overlays"). Every PS2 sample
 agrees with that: the file ends where `.bss` begins.
+
+**Records packed in data files, and the slot rule** (Wild Arms 4, 2026-11-28).
+A record need not be a file. Wild Arms 4 stores 306 of them inside four data
+files at fixed slot strides (`0x20000` and `0x10000`), unused slots filled with
+a copy of a neighbour, and no directory entry names one; `find_overlays.py`
+reads the bytes. Its boot ELF has one empty PT_LOAD segment per overlay id, in
+id order, so **program header index == overlay id**: the segment's address is
+the record's load address and its memory size is header + text + data + bss,
+for 278 of 278 ids on the disc (six ids have a slot and no record). Silent Hill
+2's boot ELF has 51 empty segments at `0x1f0bc00` for its overlay ids 1 to 51,
+which fits the same construction (its records were not at hand to test it). The
+tool tests the rule per title; it is not assumed. In all 306 records `_static_init` equals
+load + `0x40` + text + data, so the text size excludes the header, as on Silent
+Hill 2. The main program holds no `_overlay_group_addresses` table here either
+and never calls into an overlay window: its data holds the pointers.
 
 ## 3. What the Metrowerks linker leaves in a binary
 
@@ -268,6 +285,15 @@ compiler, not a proof.
   adapter: a CodeWarrior *project* could be compiled by SN's `ccpsx`, so the
   IDE on a studio's machines proves nothing; the `.comment` names the compiler.
 
+**Measured on PS2 binaries since** (the fourteen Wild Arms 4 functions `cw_verify.py`
+reproduced, `docs/CODEWARRIOR-PLAYBOOK.md`): strings go to `.data` unless an
+option says otherwise; an object has one `.text` section per function, aligned
+to 16, with REL relocations and a `.mwcats` record each; a 4-byte external is
+addressed through `$gp` at the default small-data threshold; `-fl
+divbyzerocheck` is a command-line spelling of the divide check; optimisation
+level 3 adds the scheduling that fills delay slots, and the speed option aligns
+loop heads to 8 bytes.
+
 ## 6. How it was read
 
 The images are raw CD sectors (`mod 2352 == 0`, `CD001` at sector 16 offset
@@ -301,10 +327,14 @@ The PS1 discs give no PS2 compiler. CodeWarrior for PlayStation 2 R3.0, 3.01
 and 3.04 then surfaced (`docs/SDK-ARCHIVE.md` §4) with `mwccps2.exe`, a
 command-line Win32 compiler, and `tools/cw_run.py` runs it on this Mac through
 the Game Porting Toolkit Wine (or the kit's docker image): it compiles, and its
-prologues are the `sq`/16 shape of the corpus. A judged CodeWarrior lane (a
-verifier that compiles with it and byte-compares) is the next step; until it
-exists the kit's matching tools cover the ee-gcc minority of a CodeWarrior title only (414 of
+prologues are the `sq`/16 shape of the corpus. The judged lane followed on
+2026-11-28: `tools/cw_verify.py` compiles with it, resolves relocations and
+compares, and reproduced fourteen Wild Arms 4 functions under R3.04
+(`docs/games/wild-arms-4.md`). `match_kit.py` and `verify_decomp.py` still
+compile with ee-gcc and cover the ee-gcc minority of a CodeWarrior title (414 of
 2,514 prologues in SH2's main executable, 1,844 of 5,523 in Yakuza's
-`MAIN.BIN`, the Sony and CRI libraries). Of the three things this file said to
+`MAIN.BIN`, the Sony and CRI libraries); the address runs of that minority come
+from `find_functions.py`. What the three staged releases cannot do is name the
+build of a later title: Wild Arms 4's loops need a neighbouring build. Of the three things this file said to
 look for first, two are now in hand (the plugin versions and the version-3
 writer); the PS2 runtime has no `_psstart`, it links Sony's `crt0.s`.

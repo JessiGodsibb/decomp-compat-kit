@@ -15,12 +15,14 @@ summary is `../CORPUS.md`.
 | [Metal Gear Solid 3](metal-gear-solid-3.md) | SLUS_209.15 | 2004 | SCE ee-gcc 3.x | fingerprint lead; boot ELF is a zlib stub, unwrapped byte-exact |
 | [Silent Hill 2](silent-hill-2.md) | SLUS_202.28 | 2001 | Metrowerks CodeWarrior for PS2 | compiler identified; 54 overlay records read; CodeWarrior compiler now runs, no judged lane yet |
 | [Yakuza](yakuza.md) | SLUS_213.48 | 2006 | Metrowerks CodeWarrior for PS2 | compiler identified; whole game is one overlay record behind a loader |
+| [Wild Arms 4](wild-arms-4.md) | SLUS_212.92 | 2005 | Metrowerks CodeWarrior for PS2 (R3.04 generation) | **proven** for fourteen functions (Tier A under `mwccps2` 3.0 build 22, `-O4,p -fl divbyzerocheck`); 284 overlay ids mapped; the exact build is open; the bring-up pipeline and the CodeWarrior lane were built on it |
 
-Three compiler families, then, and the kit's judged lanes cover one of them.
-The other two are where the next work is: a CodeWarrior lane now that
-`mwccps2` compiles (`../SDK-ARCHIVE.md` §4), and a 2.9-ee-991111-01 lane for
-the 1999-2001 titles now that Sony's own toolchain is staged and probed
-(`../TOOLCHAIN-DIFFERENCES.md` §F).
+Three compiler families, and the kit now judges two of them: SCE ee-gcc 2.96
+(`verify_decomp.py`, `match_kit.py`) and CodeWarrior for PS2 (`cw_verify.py`,
+first run on Wild Arms 4). The third is where the next work is: a
+2.9-ee-991111-01 lane for the 1999-2001 titles now that Sony's own toolchain is
+staged and probed (`../TOOLCHAIN-DIFFERENCES.md` §F). A title that is on no
+page starts with `../BRINGUP.md`.
 
 Legend for the status words used on each page: **proven** means a function or
 object was compiled and found byte-identical to the retail bytes; **measured**

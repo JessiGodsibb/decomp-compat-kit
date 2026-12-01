@@ -5,7 +5,8 @@ makes a claim has `--self-test`. The README gives the short version; this file
 is the long one, in pipeline order: **identify** the compiler, **name** what
 the SDK already named, **triage** the rest, **probe** the toolchain you hold,
 **verify** a decomp from the outside, **match** one function at a time, and
-(new) **compile with CodeWarrior**.
+the **CodeWarrior lane** (compile with `mwccps2`, and judge with it). The order
+to run them in on a title nobody has prepared is `BRINGUP.md`.
 
 Conventions used throughout: nothing assumes a load address (ELF program
 headers decide), nothing guesses a name (ambiguities are counted, not
@@ -52,8 +53,17 @@ the order that avoids the known misreads:
    stamps and surviving source paths sketch the translation-unit skeleton.
 
 The verdict is a ranked hypothesis with its reasons and footnotes; the proof
-is always a byte-identical compile (`verify_decomp.py`). `docs/CORPUS.md`
-holds the measured rows for six games.
+is always a byte-identical compile (`verify_decomp.py`, `cw_verify.py`).
+`docs/CORPUS.md` holds the measured rows for eight games.
+
+Three things the report gained on Wild Arms 4. The census counts **how
+`sq`-saving frames keep `$ra`** (`sd`: CodeWarrior for PS2 R3.0 or later; `sq`:
+earlier, or ProDG): 1,708 of 1,709 `sd` there, 2,099 of 2,099 `sq` on Silent
+Hill 2. **Empty PT_LOAD segments** are reported as groups by address (`overlay
+slots: 285 ...`) instead of one row each, which had made a 29 KB JSON report
+that the MCP server could not return; up to sixteen are still listed in place.
+**SDK banners** are read with the name's padding (`PsIIlibmc   3000`): ten
+banners there, where the old pattern showed four.
 
 `unwrap_image.py` handles the images that are not a plain ELF: a zlib-stub boot
 ELF is inflated and its container header described (MGS3's begins with a Unix
@@ -64,6 +74,29 @@ flattened. It writes `<name>.image` plus a JSON sidecar that
 `fingerprint_elf.py` and `transfer_symbols.py` read for the base address.
 MGS3 round-trips byte-identical to an independent unpack; 55 PS2 overlay
 records agree with the layout (`docs/CODEWARRIOR.md` §2).
+
+## Overlays: `find_overlays.py`
+
+```sh
+tools/find_overlays.py GAME.iso --elf SLUS_xxx.xx --carve out/overlays --json overlays.json
+tools/find_overlays.py extracted_dir/ -v
+```
+
+Every Metrowerks overlay record (`MWo1`..`MWo3`) of a disc image, a file or a
+directory tree, found by reading bytes at every 4-byte position, because a
+record need not be a file: Wild Arms 4 keeps 306 in four data files. A hit is
+kept only when its fields are coherent (sizes that fit the container, a
+printable name, static-init pointers inside the overlay's own range); the one
+chance hit on that disc, inside a movie stream, is rejected. Per load address
+it reports the ids, the slot stride in the container, the totals, the largest
+footprint and whether any record has static initialisers (C++); records that
+are byte-identical copies of an earlier one are marked, and two different
+bodies under one id are a `CONFLICT`. `--elf` tests the rule *program header
+index == overlay id* against the boot executable's empty PT_LOAD segments and
+lists the ids that were linked but are not on the disc. `--carve DIR` writes
+each distinct record to `DIR/<load address>/<name>` with an `index.tsv`.
+Measured on Wild Arms 4: 306 records, 278 distinct, the rule holds for 278 of
+278, six slots without a record, 12 seconds for a 4.5 GB image.
 
 ## Search: `find_symbols.py`
 
@@ -130,6 +163,49 @@ are ee-gcc objects in every PS2 game, this names the SDK minority of a stripped
 executable whatever compiler built the game: SDK 2.0 names 58 functions in
 FFX, 85 in Silent Hill 2 (a CodeWarrior title) and 49 in Xenosaga I, where the
 retail symbol table confirms them (`docs/SDK-ARCHIVE.md` §3).
+
+`find_functions.py` makes the table a stripped image lacks:
+
+```sh
+tools/find_functions.py SLUS_xxx.xx --callers out/overlays/*/*.bin --names a_to_game.tsv \
+    --csv symbols/game.csv --out funcs.txt --json functions.json
+tools/find_functions.py OVERLAY.BIN --resident SLUS_xxx.xx
+tools/find_functions.py SLUS_204.69 --truth symbols/symbols.csv        # score it against real symbols
+```
+
+Starts come from `jal` targets (also those of other images that call in:
+`--callers`, `--resident`), from data words that point at code and from the
+sweep; a function ends at the first unconditional transfer that none of its
+branches jumps past. Two details carry the precision: a `j` whose target opens
+a stack frame is a sibling call, not a jump inside the function, and a jump
+table is as long as the bound check before its dispatch (`sltiu idx,N`), so one
+table does not run on into the next. The text is taken from section names when
+the ELF has them and detected by `jr $ra` density when it has none (the
+Metrowerks linker strips them). Scored with `--truth` against Xenosaga I's
+symbol tables:
+
+| image | real FUNC symbols | starts found | false starts | sizes agree |
+|---|---:|---:|---:|---:|
+| `SLUS_204.69` | 4,526 | 4,499 (99.4 %) | 2 | 4,491 |
+| `OV01.OVL` | 1,081 | 1,080 | 17 | 1,064 |
+| `OV10.OVL` | 361 | 360 | 88 | 331 |
+| `OV11.OVL` | 139 | 139 | 7 | 132 |
+| `OV12.OVL` | 1,788 | 1,787 | 88 | 1,725 |
+
+Merging a start that nothing references and that opens no frame into the
+function before it found only 90.5 % of the main executable's starts (GNU ld
+keeps unreferenced functions); `--merge-unreferenced` is there for an image
+whose linker dead-strips, and such rows are marked `after-end` either way.
+
+Each row carries how its start was found and how its frame saves, and the
+report ends with the **link-map sketch**: address runs of one save style (`sq`:
+CodeWarrior or ProDG; `sd` at 8: ee-gcc 2.96/3.x; `sd` at 16: the 1999 ee-gcc
+of Sony's libraries), with leaf and ra-only functions taking the colour of the
+run they lie in. On Wild Arms 4 that is ten runs, 1,326,828 bytes of
+CodeWarrior code and 360,764 of ee-gcc. `--names` takes `transfer_symbols.py`
+TSVs: the names go onto the rows and the donors' sizes become a control (411
+of 431 starts, 405 sizes there). `--out` is the `name,0xVA,size` form
+`triage.py --funcs` reads, `--csv` the kit's `symbols.csv`, `--splat` splat's.
 
 `symbols_to_splat.py` writes the `name = 0xVA; // type:func size:0xN` lines
 splat ingests and refuses to guess: a splat symbol file is one flat namespace,
@@ -450,6 +526,108 @@ fields are unaffected. Measured, Xenosaga I's C against Xenosaga II: 159 functio
 m_math's inline-asm functions whose delay slots only `-g` leaves unfilled); the harvest
 read 220 names from 158 functions, 218 with one address, 98 confirmed by more than one site.
 
+## The CodeWarrior lane: `cw_verify.py`
+
+```sh
+tools/cw_verify.py check   --image SLUS_xxx.xx --symbols game.csv --addresses addresses.csv \
+                           --tools ~/cwps2/3.04 --flags "-O4,p -fl divbyzerocheck" --as-of 2002-06-01 src/file.c
+tools/cw_verify.py sweep   --image SLUS_xxx.xx --symbols game.csv --tools ~/cwps2/3.0 --tools ~/cwps2/3.04 \
+                           --flags -O2 --flags -O4 --flags -O4,p seed.c
+tools/cw_verify.py init    func_00144400 --target decomp-target.json --forms 15 --author NAME
+tools/cw_verify.py form    SANDBOX "one changed hypothesis"
+tools/cw_verify.py verdict SANDBOX [--line] ; tools/cw_verify.py best SANDBOX [--form N]
+tools/cw_verify.py disasm  func_00144400 --target decomp-target.json
+tools/cw_verify.py data    0x4e5b88 --span 0x20 --target decomp-target.json
+tools/cw_verify.py self-test
+```
+
+The judge for functions `mwccps2` built. `check` compiles each file through
+`cw_run.py`, reads the object (one `.text` section per function, REL
+relocations), places every function at the address its name has, fills every
+relocated field in from the symbol table and compares the words with the
+original (an ELF, an `MWo` record, or a flat image with `--base`). A name
+that spells its address (`func_00144400`, `D_0044E0F0`, Ghidra's `FUN_`/`DAT_`)
+needs no row; `@addr NAME 0xVA` in a source comment names something for that
+file only.
+
+- **Tiers.** `IDENTICAL` is every word equal with every relocation resolved.
+  `IDENTICAL-MASKED` is equal with fields masked because a name has no address:
+  the report prints the address the original holds there, and `--addresses FILE`
+  writes those down (`name,0xVA`). In that file one name has one address; a
+  function that needs a known name somewhere else is a `CONFLICT`. Only Tier A
+  rows go to `--ledger` (ledger.py's columns).
+- **The card** lists `$gp` data and absolute data (`lui` with `addiu`/a
+  load/store, delay slots included; `lui`/`ori` constants and values above
+  main RAM are left out), each with how many sites and functions touch it, who
+  stores to it, and names other sandboxes under `CW_SANDBOXES` already gave it
+  (a form records its harvest); tail-call targets as callees; the integer and
+  float (`$f12`-`$f19`) argument registers read. An unnamed address inside a
+  named object prints as `name+0xOFF` (`?` when the object's size is not
+  known); a function off a 16-byte boundary is flagged as probably ee-gcc
+  library code. `form` refuses `init`'s untouched placeholder and prints
+  `AMBIGUOUS HARVEST` when one name lands at two addresses (a wrong member
+  offset hidden by masking). `init` refuses a function
+  with hand-written assembly markers (`HAND_ASM`) unless `--force`. `data
+  ADDR` lists every absolute address near ADDR: the address-taken rows are a
+  struct's real base, which a harvest (named after the first member a function
+  touched) cannot tell; `$gp` sites are included and a byte-by-byte jump table
+  is one row.
+- **`check` with a target writes the target's address file** (harvests land
+  there). Pass `--addresses` to a scratch copy for calibration.
+- **`verdict`** reuses the last form's result when the source has not changed
+  (no recompile); `--line` prints one line. `best` restores the lowest-diff
+  form, the latest one on a tie, or `--form N`.
+- **Local data needs no name.** A string literal or an initialised static is
+  accepted where the original holds the object's bytes at the address it
+  encodes, and forces a difference where it does not.
+- **Sizes.** A function longer or shorter than the table's size is
+  `SIZE_DIFF`; a table size that only counted the padding after the function
+  is accepted. A table without sizes cannot open a sandbox.
+- **Mismatch classes** name the next move: `REORDER`, `REGISTERS`, `IMMEDIATE`,
+  `SIZE_DIFF`, `DIFFERENT`; the differing rows are printed side by side.
+- **CHEAT.** `match_kit.py`'s rules, plus `asm` functions, `__I_` intrinsics
+  and any `#pragma` in the file: options that change code belong in the
+  contract.
+- **The contract** is `--tools`, `--flags`, `--prefix` (default: the release's
+  `PS2_Support/PREFIX_PS2.h`, else a sibling install's: the decomp.me
+  archive's builds carry only the executables), `--pragma` (repeatable), `--as-of`, `-I`; or
+  `--contract FILE.json`; or a `decomp-target/1` manifest whose contract has
+  `"kind": "mwccps2"`:
+
+  ```json
+  {"schema": "decomp-target/1", "name": "Wild Arms 4 (USA) SLUS_212.92", "game_dir": "../out/disc",
+   "symbols": "symbols/wa4-symbols.csv", "addresses": "symbols/wa4-addresses.csv",
+   "units": {"main": {"binary": "SLUS_212.92"}},
+   "contracts": {"cw30b38-O4p": {"kind": "mwccps2", "tools": "~/cwps2/decompme/mwcps2-3.0b38-030307",
+                                 "prefix": "~/cwps2/3.04/PS2_Support/PREFIX_PS2.h",
+                                 "flags": "-O4,p -fl divbyzerocheck", "as_of": "2002-06-01"}},
+   "default_contract": "cw30b38-O4p", "ledger": "matched.tsv", "tus": []}
+  ```
+
+  `verify_decomp.py` leaves a contract of that kind alone.
+- **`sweep`** runs the same files under every `--tools` x `--flags` cell and
+  prints how many functions each reproduces: the way to find a title's
+  contract, and to learn which seeds separate two candidates. A tie is
+  reported as a tie.
+- **The loop** (`init`, `form`, `verdict`, `best`) is `match_kit.py`'s: a
+  sandbox per function with a budget the worker does not edit, one hypothesis
+  per form, forms and diffs kept as `forms/NN.c` and `NN.diff`, exit 2 at the
+  ceiling or after four forms without a lower `diff_words`, exit 3 on a
+  tooling failure. `init` writes a card (frame, callees, `$gp` data, strings)
+  and refuses a name without an address or a size.
+
+Measured on Wild Arms 4 (2026-11-28): fourteen functions Tier A under R3.04 at
+`-O4,p -fl divbyzerocheck`, six data addresses harvested without a conflict,
+about 13 seconds per check. `self-test` (24 checks) builds a CodeWarrior-shaped
+object in memory and needs no compiler. The card `init` writes lists the
+argument registers the function reads and those still untouched at its first
+call (the bytes cannot show whether such a register was passed on: the same
+function judged `IDENTICAL` with and without the parameter), each `$gp`
+address with how many functions touch it and which write it, and the contract's
+integer widths; branch targets in a listing are offsets from the function's
+first instruction. Idioms and the contract tells:
+`CODEWARRIOR-PLAYBOOK.md`.
+
 ## Compile with CodeWarrior: `cw_run.py`
 
 ```sh
@@ -469,9 +647,19 @@ accepts); the tools directory goes on Wine's PATH so `-S` finds the linker.
 `--as-of YYYY-MM-DD` runs the tool under a shifted clock (`tools/timeshift.c`,
 a dyld interposer; `libfaketime` in the image): the shipped R3.04 evaluation
 license's PS2 features expired 18-nov-2002. No key is forged, no binary
-patched. Objects come out stamped `MW MIPS C Compiler (2.4.1.01)` with the
-`sq`/16 prologues the corpus shows (`docs/SDK-ARCHIVE.md` §4). A judged
-CodeWarrior lane (compile with it and byte-compare) is the next step.
+patched. A tools directory without a `license.dat` (any case) is refused up
+front, because FLEXlm would open a dialog nobody sees and the compiler would
+wait forever: copy one there (the R3.04 evaluation license with `--as-of`
+before its expiry serves every 3.0-line build of the decomp.me archive) or
+pass `--license FILE`. Any run past `--timeout` seconds (default 300,
+`$CW_TIMEOUT`) is killed with exit 124, which `cw_verify.py` reports as a
+tooling failure. Objects come out stamped `MW MIPS C Compiler (2.4.1.01)` with the
+`sq`/16 prologues the corpus shows (`docs/SDK-ARCHIVE.md` §4). Host paths are
+written as `Z:\...` directly when the Wine prefix maps `Z:` to `/` (the
+default; read from the prefix's `dosdevices`), and through `winepath` otherwise:
+each `wine winepath` call is a Wine start-up, a compile needs five or six, and
+one `mwccps2` run took 50 seconds where the compiler needs 9. The judge on top
+of it is `cw_verify.py`, above.
 
 ## Agents: `install_agents.py`
 
@@ -509,7 +697,8 @@ tools/install_agents.py self-test
   dropped from `roles.json`); files without the marker are never removed. In a git work
   tree where the agents are not ignored, the summary says so.
 
-Measured (2026-11-10): 11 agents per flavour, 18-68 lines each; `self-test` 34 checks;
+Measured (2026-11-10): 11 agents per flavour, 18-68 lines each (13 since 2026-11-28: the scout and the
+CodeWarrior matcher); `self-test` 34 checks;
 `detect` on a clone of OpokXeno/xsg-ii-decomp gives `xenosaga-2` from its git remote;
 an empty directory gives generic when no `DECOMP_*` game variable is set (with
 `DECOMP_GAME_DIR` exported for Episode I it gives `xenosaga-1`: use `--flavour generic`).

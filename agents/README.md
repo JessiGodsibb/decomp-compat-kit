@@ -2,8 +2,9 @@
 
 Claude Code agent definitions for running the kit's matching loop with a team of
 models: an orchestrator, four tiered matchers, a reviewer, two integrators, a stock
-verifier, an evidence enricher and an IOP matcher. They come in two flavours with the
-same roles and rules:
+verifier, an evidence enricher, an IOP matcher, a CodeWarrior matcher and a scout
+that brings up a game nobody has prepared. They come in two flavours with the same
+roles and rules:
 
 - **generic** (`agents/generic/`): any PS2 decomp the kit can serve (a tree in the
   kit's native config layout or one served through a target manifest).
@@ -33,6 +34,8 @@ gate is.
 | verifier | `stock-verifier` | `kit-encephalon-verifier` | claude-haiku-4-5-20251001 | default | | |
 | enricher | `evidence-enricher` | `kit-umn-enricher` | claude-haiku-4-5-20251001 | default | | |
 | IOP matcher | `iop-matcher` | `kit-nephilim-decompiler` | claude-sonnet-5 | high | 30 | IOP modules |
+| CodeWarrior matcher | `cw-matcher` | `kit-jr-decompiler` | claude-sonnet-5 | high | 30 | functions CodeWarrior built |
+| scout | `game-scout` | `kit-allen-scout` | claude-sonnet-5 | medium | | a game nobody has prepared |
 
 Every matcher also stops at the kit's NO PROGRESS rule (4 charged forms without a lower
 `diff_words` or a higher match count). Escalation goes up one tier with the previous
@@ -41,7 +44,9 @@ matchers judge only match_kit sandboxes, so an IOP miss gets at most one same-la
 with a changed hypothesis and is otherwise recorded as a blocker.
 
 Models, effort and tool restrictions are copied from the KOS-MOS pack's routing table
-(`models_from` in `roles.json` records the date). The four matchers' form ceilings and
+(`models_from` in `roles.json` records the date); the CodeWarrior matcher and the scout
+are the kit's own roles, absent from that table, and reuse the IOP matcher's and the
+orchestrator's rows. The four matchers' form ceilings and
 classes are that table's `stock_lane` tiers (`momo-stock` 4, `chaos-stock` 15,
 `ziggy-stock` 40, `kosmos-stock` 40), the pack's match_kit lane, not its TU-queue rows of
 the same personas (`momo-decompiler` 6, `chaos-decompiler` 30 and also trivial and easy).
@@ -60,6 +65,32 @@ reviewer's model with each verdict.
 **IOP.** `match_kit.py` judges EE functions built by ee-gcc. The IOP matcher works one
 function at a time against the upstream project's own linked comparison of the module,
 with the same discipline (one hypothesis per build, a ceiling, a no-progress stop).
+
+**CodeWarrior.** In a Metrowerks-built original `match_init` refuses the functions
+CodeWarrior compiled, and the tiers take only those inside the ee-gcc address runs
+(Sony SDK, libc, middleware). The CodeWarrior matcher takes the rest, one function per
+`cw_verify.py` sandbox (MCP: the `cw_*` tools), compiled with the `mwccps2` contract of
+the project's target manifest: the same loop, with two tiers of verdict. `IDENTICAL` is
+every word equal and every relocation resolved; `IDENTICAL-MASKED` is a lead until the
+names it used have addresses, which the tool harvests under a one-name, one-address
+rule. A miss the worker reports as a finding about the contract (a compiler build, a
+flag) goes to the user, not to another worker. The brief was tried by three workers on
+three Wild Arms 4 functions (13, 22 and 22 instructions) on the day it was written: each
+closed on its first form, two Tier A and one Tier B, and what they tripped over went
+back into the brief and the tool (where the card is, the argument registers and
+cross-references it now shows, the contract's integer widths, branch targets printed as
+offsets, how to write a struct with unknown spans, and a placeholder rule that flagged
+`speed`). One limit they found is in the brief as a rule: the bytes do not show whether
+an argument was passed through, so a prototype is read from the callee.
+
+**Scout.** The other agents assume someone has prepared the game: a symbol table, a
+function table, a target manifest, a known compiler. The scout produces those for a
+title that has none, in the order of `docs/BRINGUP.md`, and writes a game page in the
+shape of `docs/games/`. It measures and reports with the kit's three status words
+(measured, lead, proven); it never matches, never edits source, and never fetches or
+runs a download: a lead that needs a compiler or an SDK nobody staged is written down
+with its command for the person to decide. The orchestrator launches it first when the
+doctor shows no symbols or no manifest; it also runs alone (`claude --agent game-scout`).
 
 ## Install
 

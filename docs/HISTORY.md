@@ -44,6 +44,21 @@ object byte for byte; the SDK libraries became a symbol donor; and
 CodeWarrior's `mwccps2` now compiles on this machine. `docs/SDK-ARCHIVE.md`
 and `docs/CODEWARRIOR.md` are the records.
 
+On 2026-11-28 the kit met a game it knew nothing about. Wild Arms 4 came as
+a bare disc image: a stripped CodeWarrior executable, 284 overlays packed
+inside data files, no decomp, no symbols, no sibling build. Every earlier
+title had arrived with someone else's groundwork (a symbol table, a project's
+function estimates, an upstream gate), and the tools had quietly assumed it.
+The run found what was missing and built it the same day: an overlay finder
+that reads bytes instead of directory entries, a function-table estimator
+scored against Xenosaga I's real symbols, a judged CodeWarrior lane with the
+ee-gcc loop's stop rules, and a bring-up guide that puts the steps in order. It
+also found two defects that only a large, unfamiliar binary could show: an MCP
+report that came back empty because it was long, and a compiler-family gate
+that the commonest CodeWarrior frame walked through. Fourteen of the game's
+functions now compile byte for byte, and the one question the staged
+compilers cannot answer, which build, is written down as open.
+
 ## Why
 
 A matching decomp's gate is the strongest claim in the field: rebuild the file,

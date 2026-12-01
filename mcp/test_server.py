@@ -295,6 +295,139 @@ class CompilerFamily(unittest.TestCase):
         self.assertIn("overlayID", text)
         self.assertIn("991111-01", server.doc_resource("sdk-archive"))
 
+def kit_tool(name):
+    spec = importlib.util.spec_from_file_location("kit_" + name, HERE.parent / "tools" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class WildArmsLessons(unittest.TestCase):
+    """What the first run on a CodeWarrior title with 284 overlays broke or lacked (docs/games/wild-arms-4.md):
+    a JSON report longer than the display cap came back as null; the commonest CodeWarrior frame
+    (`sd ra; sq s0`) passed the ee-gcc gate; overlay records packed inside data files, a function
+    table for a stripped image and a CodeWarrior judge had no tool."""
+
+    R30_DIS = "# f @ 0x100000\naddiu       $sp, $sp, -0x20\nsd          $ra, 0x10($sp)\nsq          $s0, 0x0($sp)\n"
+    RA_ONLY = "# g @ 0x100000\naddiu       $sp, $sp, -0x10\nsd          $ra, 0x0($sp)\njal         func_100100\n"
+    GCC_DIS = "# h @ 0x100000\naddiu       $sp, $sp, -0x20\nsd          $s0, 0x0($sp)\nsd          $ra, 0x8($sp)\n"
+
+    def fake_run(self, outputs):
+        def run(tool, args, timeout=600):
+            key = tool if tool != "match_kit.py" else "match_kit.py " + args[0]
+            out = outputs.get(key, "")
+            return dict(rc=0 if out else 1, stdout=out, stderr="" if out else "no output", truncated=False, command=tool)
+        return run
+
+    def test_json_longer_than_the_display_cap_still_parses(self):
+        big = json.dumps(dict(verdict=dict(compiler="x"), filler="y" * (server.TEXT_LIMIT + 500)))
+        r = dict(rc=0, stdout=big[:server.TEXT_LIMIT], stderr="", truncated=True, _out=big)
+        self.assertIsNone(server.parse_json_tail(r["stdout"]))          # the old read: a silent null
+        self.assertEqual(server.parsed(r)["verdict"]["compiler"], "x")
+
+    def test_fingerprint_of_an_overlay_root_is_not_null(self):
+        fp = kit_tool("fingerprint_elf")
+        root = bytearray(fp.build_elf(fp.SQ_PROLOGUE * 3, comment=b"MW MIPS C Compiler (2.4.1.01)\0"))
+        import struct
+        extra = b"".join(struct.pack("<8I", 1, 0, 0x6E0000, 0, 0, 0x100 + 0x80 * k, 7, 16) for k in range(300))
+        phoff = len(root)
+        root += bytes(root[52:84]) + extra
+        struct.pack_into("<I", root, 0x1C, phoff)
+        struct.pack_into("<H", root, 0x2C, 301)
+        path = Path(tempfile.mkdtemp(prefix="root-")) / "SLUS_tst.01"
+        path.write_bytes(bytes(root))
+        out = server.identify_fingerprint(str(path))
+        self.assertIsNotNone(out["report"])
+        self.assertEqual(out["report"]["elf"]["empty_segments"][0]["count"], 300)
+        self.assertTrue(out["report"]["verdict"]["compiler"].startswith("Metrowerks"))
+
+    def test_a_missing_report_is_an_error_not_a_null(self):
+        with mock.patch.object(server, "run", return_value=dict(rc=0, stdout="not json", stderr="", truncated=False, _out="not json")):
+            out = server.identify_fingerprint("/nowhere")
+        self.assertIsNone(out["report"])
+        self.assertIn("no JSON", out["error"])
+
+    def test_one_sq_save_is_a_codewarrior_frame(self):
+        with mock.patch.object(server, "run", side_effect=self.fake_run({"match_kit.py disasm": self.R30_DIS})):
+            pro = server.prologue_style("f")
+            self.assertEqual(pro["style"], "sq")                       # the majority rule said sd (1 sd, 1 sq)
+            self.assertIn("sq", server.codewarrior_built("f")["why"])
+
+    def test_a_frame_that_names_no_compiler_is_judged_by_its_region(self):
+        with mock.patch.object(server, "run", side_effect=self.fake_run({"match_kit.py disasm": self.RA_ONLY})):
+            with mock.patch.object(server, "region_style", return_value="cw"):
+                self.assertEqual(server.codewarrior_built("func_00100000")["region"], "cw")
+            with mock.patch.object(server, "region_style", return_value="gcc16"):
+                self.assertIsNone(server.codewarrior_built("func_00100000"))
+            with mock.patch.object(server, "region_style", return_value=None):
+                self.assertIsNone(server.codewarrior_built("func_00100000"))
+        with mock.patch.object(server, "run", side_effect=self.fake_run({"match_kit.py disasm": self.GCC_DIS})), \
+             mock.patch.object(server, "region_style", return_value="cw"):
+            self.assertIsNone(server.codewarrior_built("h"))               # sd callee saves: an ee-gcc frame wherever it lies
+
+    def test_function_va(self):
+        self.assertEqual(server.function_va("func_00144400"), 0x144400)
+        self.assertEqual(server.function_va("0x21d880"), 0x21D880)
+
+    def test_identify_overlays_reads_packed_records(self):
+        fo = kit_tool("find_overlays")
+        code = b"\xe0\xff\xbd\x27" * 4
+        blob = fo._record(3, 1, 0x6E0000, code, b"", 0, "d01.bin").ljust(0x100, b"\0") \
+            + fo._record(3, 2, 0x6E0000, code * 2, b"", 0x40, "d02.bin").ljust(0x100, b"\0")
+        d = Path(tempfile.mkdtemp(prefix="ovl-"))
+        (d / "PACK.BIN").write_bytes(blob)
+        (d / "BOOT.ELF").write_bytes(fo._elf([(0x6E0000, 0x40 + 16), (0x6E0000, 0x40 + 32 + 0x40), (0x6E0000, 0x100)]))
+        out = server.identify_overlays(str(d), elf=str(d / "BOOT.ELF"), carve_dir=str(d / "out"))
+        rep = out["report"]
+        self.assertEqual((rep["records"], rep["distinct"]), (2, 2))
+        self.assertTrue(rep["elf"]["rule_holds"])
+        self.assertEqual([x["id"] for x in rep["elf"]["slots_without_record"]], [3])
+        self.assertTrue((d / "out" / "006e0000" / "d02.bin").is_file())
+        self.assertNotIn("rows", rep)
+
+    def test_name_estimate_functions_writes_a_table(self):
+        import struct
+        jal = lambda t: 0x0C000000 | (t >> 2)                             # noqa: E731
+        words = [0x27BDFFE0, 0xFFBF0010, 0x7FB00000, jal(0x100030), 0, 0xDFBF0010, 0x7BB00000, 0x03E00008, 0x27BD0020, 0, 0, 0,
+                 0x03E00008, 0x24020001]
+        d = Path(tempfile.mkdtemp(prefix="fn-"))
+        (d / "flat.bin").write_bytes(struct.pack(f"<{len(words)}I", *words))
+        out = server.name_estimate_functions(str(d / "flat.bin"), out_csv=str(d / "sym.csv"), base="0x100000")
+        self.assertEqual(out["report"]["functions_estimated"], 2)
+        self.assertNotIn("functions", out["report"])
+        rows = (d / "sym.csv").read_text().splitlines()
+        self.assertIn("flat.bin,func_00100030,0x100030,8,FUNC,GLOBAL,1", rows)
+
+    def test_cw_tools_need_a_codewarrior_contract(self):
+        with mock.patch.object(server, "TARGET", None):
+            self.assertIn("mwccps2", server.cw_init("f")["stderr"])
+            self.assertIn("mwccps2", server.cw_sweep_start(["x.c"])["error"])
+        self.assertIn("not a cw sandbox", server.cw_check("/nowhere/sandbox", "h")["error"])
+        self.assertIn("not a cw sandbox", server.cw_write("/nowhere/sandbox", "int f(void) { return 0; }")["error"])
+
+    def test_cw_write_replaces_the_sandbox_source(self):
+        sb = Path(tempfile.mkdtemp(prefix="cwsb-"))
+        (sb / "budget.json").write_text(json.dumps(dict(function="f", source="f.c", forms=[], forms_max=3)))
+        self.assertIn("does not define", server.cw_write(str(sb), "int g(void) { return 0; }")["error"])
+        self.assertEqual(server.cw_write(str(sb), "int f(void) { return 0; }")["function"], "f")
+        self.assertEqual((sb / "f.c").read_text(), "int f(void) { return 0; }\n")
+
+    def test_codewarrior_contract_of_a_target(self):
+        vd = kit_tool("verify_decomp")
+        d = Path(tempfile.mkdtemp(prefix="tgt-"))
+        (d / "t.json").write_text(json.dumps(dict(schema="decomp-target/1", name="t", game_dir=".", units=dict(main=dict(binary="X")),
+                                                  contracts=dict(cw=dict(kind="mwccps2", tools="~/cwps2/3.04", flags="-O4,p")),
+                                                  default_contract="cw", tus=[])))
+        target = vd.Target(d / "t.json")
+        self.assertIsNone(target.contract("cw"))                           # never handed to the ee-gcc build
+        with mock.patch.object(server, "TARGET", target):
+            self.assertEqual(server.cw_contract()["flags"], "-O4,p")
+
+    def test_new_docs_are_served(self):
+        self.assertIn("find_overlays.py", server.doc_resource("bringup"))
+        self.assertIn("mwccps2", server.doc_resource("cw-playbook"))
+
+
 class SandboxImage(unittest.TestCase):
     """DECOMP_IMAGE reaches the verifier from the sandbox tools too (issue #2): match_init and
     match_check build through match_kit.judge, not through the server's own verify argv."""

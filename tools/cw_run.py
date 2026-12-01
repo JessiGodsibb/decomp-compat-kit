@@ -20,7 +20,11 @@ lane for Silent Hill 2 or Yakuza starts here. Two ways to host them:
 
 The tools directory holds mwccps2.exe, mwldps2.exe, asm_r5900_elf.exe,
 lmgr326b.dll and license.dat (the compiler links FLEXlm and reads license.dat
-from its own directory; `--use-license-file` names another). Paths given to
+from its own directory; `--license FILE` names another). A tools directory
+without one does not fail: FLEXlm opens a dialog nobody can see and the
+compiler waits forever (the decomp.me archive's builds ship without one), so
+the runner refuses that case up front and kills a tool that runs past
+`--timeout` seconds. Paths given to
 the tool are translated with `winepath -w` for native runs and mapped under
 /cw for docker runs, so plain host paths work in both.
 
@@ -94,8 +98,24 @@ def choose(runner: str) -> dict:
     return dict(runner=None, wine=None, image=None, why=f"{why_n}; {why_d}", ok=False)
 
 
+def z_drive_is_root(env: dict) -> bool:
+    """True when the prefix maps Z: to / (Wine's default), read from the prefix itself."""
+    prefix = Path(env.get("WINEPREFIX") or Path.home() / ".wine")
+    z = prefix / "dosdevices" / "z:"
+    try:
+        return z.is_symlink() and str(z.resolve()) == "/"
+    except OSError:
+        return False
+
+
 def winepath(wine: str, host_path: str, env: dict) -> str:
-    """Wine's own winepath.exe (through the wine binary: the GPTK cask links no winepath)."""
+    """A host path as the Windows tool sees it. With Z: mapped to / (the default) that is
+    `Z:` plus the path, computed here: each `wine winepath` call is a Wine start-up of several
+    seconds (longer under the shifted clock), and a compile needs five or six of them, which
+    made one mwccps2 run take 50 s where the compiler itself needs 9. Any other mapping goes
+    through Wine's own winepath.exe (through the wine binary: the GPTK cask links no winepath)."""
+    if host_path.startswith("/") and z_drive_is_root(env):
+        return "Z:" + host_path.replace("/", "\\")
     try:
         r = subprocess.run([wine, "winepath", "-w", host_path], capture_output=True, text=True, env=env, timeout=120)
         if r.returncode == 0 and r.stdout.strip():
@@ -146,7 +166,33 @@ def native_shim() -> Path | None:
     return out if r.returncode == 0 else None
 
 
-def run_native(wine: str, tools: Path, exe: str, args: list[str], prefix: Path | None, as_of: str | None) -> int:
+def find_license(tools: Path) -> Path | None:
+    """license.dat in the tools directory, any case (FLEXlm on Windows does not care)."""
+    for f in tools.iterdir() if tools.is_dir() else []:
+        if f.name.lower() == "license.dat":
+            return f
+    return None
+
+
+def call_with_timeout(cmd: list[str], env: dict | None, timeout: float | None, cwd: str | None = None) -> int:
+    """subprocess.call that kills the whole process group (wine forks) after TIMEOUT seconds."""
+    import signal
+    p = subprocess.Popen(cmd, env=env, cwd=cwd, start_new_session=True)
+    try:
+        return p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.wait()
+        print(f"TIMEOUT: {Path(cmd[1]).name if len(cmd) > 1 else cmd[0]} ran past {timeout:g} s and was killed "
+              "(a FLEXlm license dialog waits forever under Wine: check license.dat and --as-of)", file=sys.stderr)
+        return 124
+
+
+def run_native(wine: str, tools: Path, exe: str, args: list[str], prefix: Path | None, as_of: str | None,
+               license: Path | None = None, timeout: float | None = None) -> int:
     env = dict(os.environ)
     env.setdefault("WINEDEBUG", "-all")
     if prefix:
@@ -161,11 +207,13 @@ def run_native(wine: str, tools: Path, exe: str, args: list[str], prefix: Path |
     targs = translate_args(args, lambda p: winepath(wine, p, env))
     # mwccps2 -S and the link step run mwldps2 found through the Windows PATH
     env["WINEPATH"] = winepath(wine, str(tools.resolve()), env) + (";" + env["WINEPATH"] if env.get("WINEPATH") else "")
+    if license:
+        env["LM_LICENSE_FILE"] = winepath(wine, str(license.resolve()), env)
     cmd = [wine, str(tools / exe)] + targs
-    return subprocess.call(cmd, env=env, cwd=os.getcwd())
+    return call_with_timeout(cmd, env, timeout, os.getcwd())
 
 
-def run_docker(image: str, tools: Path, exe: str, args: list[str], as_of: str | None) -> int:
+def run_docker(image: str, tools: Path, exe: str, args: list[str], as_of: str | None, timeout: float | None = None) -> int:
     """Mount the tools directory at /cw/tools, the working directory at /cw/work, and
     every other host path that appears as an argument under /cw/pN; run under
     `wineserver -p` so one boot serves the whole invocation."""
@@ -193,7 +241,7 @@ def run_docker(image: str, tools: Path, exe: str, args: list[str], as_of: str | 
     inner = clock + "export WINEDEBUG=-all WINEPREFIX=/wine WINEPATH='Z:\\cw\\tools'; wineserver -p; cd /cw/work; wine /cw/tools/%s %s; rc=$?; wineserver -k >/dev/null 2>&1; exit $rc" % (
         exe, " ".join(_sh_quote(a) for a in targs))
     cmd = ["docker", "run", "--rm", "--platform", "linux/amd64"] + mounts + [image, "sh", "-c", inner]
-    return subprocess.call(cmd)
+    return call_with_timeout(cmd, None, timeout)
 
 
 def _sh_quote(s: str) -> str:
@@ -211,8 +259,25 @@ def self_test() -> int:
     checks["join-I"] = translate_args(["-I", "nowhere", "x.c"], lambda p: p)[:1] == ["-Inowhere"]
     checks["shift"] = abs(shift_seconds("2002-06-01") + (__import__("time").time() - 1022932800)) < 86400
     checks["tools-map"] = TOOLS["mwccps2"] == "mwccps2.exe" and TOOLS["asm"] == "asm_r5900_elf.exe"
+    import tempfile as _tf
+    with _tf.TemporaryDirectory() as td:
+        checks["license-absent"] = find_license(Path(td)) is None
+        (Path(td) / "LICENSE.DAT").write_text("x")
+        checks["license-any-case"] = find_license(Path(td)) is not None
+    checks["timeout-kills"] = call_with_timeout([sys.executable, "-c", "import time; time.sleep(30)"], None, 0.5) == 124
     c = choose("auto")
     checks["choose-shape"] = set(c) == {"runner", "wine", "image", "why", "ok"}
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:               # the Z: fast path: only when the prefix maps Z: to /
+        dd = Path(td) / "dosdevices"
+        dd.mkdir()
+        e = dict(WINEPREFIX=td)
+        checks["z-absent"] = not z_drive_is_root(e)
+        (dd / "z:").symlink_to("/")
+        checks["z-root"] = z_drive_is_root(e) and winepath("/nonexistent/wine", "/Users/x/a b.c", e) == "Z:\\Users\\x\\a b.c"
+        (dd / "z:").unlink()
+        (dd / "z:").symlink_to(td)
+        checks["z-elsewhere"] = not z_drive_is_root(e) and winepath("/nonexistent/wine", "/Users/x/a.c", e) == "/Users/x/a.c"
     ok = all(checks.values())
     print(json.dumps(dict(self_test="ok" if ok else "fail", checks=checks)))
     return 0 if ok else 1
@@ -228,6 +293,10 @@ def main() -> int:
                     help="run the tool under a wall clock set to this date (tools/timeshift.c interposer on a native "
                          "Wine, libfaketime in the docker image). The R3.04 license.dat's PS2 features expired "
                          "18-nov-2002; a date before that lets the shipped evaluation license pass FLEXlm's check")
+    ap.add_argument("--license", type=Path, metavar="FILE",
+                    help="license.dat to use when the tools directory has none (passed as LM_LICENSE_FILE)")
+    ap.add_argument("--timeout", type=float, default=float(os.environ.get("CW_TIMEOUT", "300")),
+                    help="kill the tool after this many seconds, exit 124 (default $CW_TIMEOUT or 300; 0 = never)")
     ap.add_argument("--which", action="store_true", help="print the runner that would be used and exit")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("tool", nargs="?", help="mwccps2 | mwldps2 | asm (asm_r5900_elf)")
@@ -249,9 +318,19 @@ def main() -> int:
         print(f"no runner: {c['why']}", file=sys.stderr)
         return 2
     args = a.args[1:] if a.args[:1] == ["--"] else a.args
+    lic = a.license.expanduser() if a.license else None
+    if lic and not lic.is_file():
+        print(f"--license {lic}: not a file", file=sys.stderr)
+        return 2
+    if exe != TOOLS["asm"] and not lic and not find_license(a.tools) and not os.environ.get("LM_LICENSE_FILE"):
+        print(f"no license.dat in {a.tools} (and no --license / LM_LICENSE_FILE): FLEXlm would open a dialog and the "
+              "tool would wait forever. Copy a license.dat there (an R3.0x evaluation license with --as-of before its "
+              "expiry date serves every 3.0-line build) or pass --license FILE", file=sys.stderr)
+        return 2
+    timeout = a.timeout or None
     if c["runner"] == "native":
-        return run_native(c["wine"], a.tools, exe, args, a.prefix, a.as_of)
-    return run_docker(c["image"], a.tools, exe, args, a.as_of)
+        return run_native(c["wine"], a.tools, exe, args, a.prefix, a.as_of, lic, timeout)
+    return run_docker(c["image"], a.tools, exe, args, a.as_of, timeout)
 
 
 if __name__ == "__main__":

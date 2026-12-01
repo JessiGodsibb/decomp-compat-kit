@@ -1,12 +1,22 @@
 {
   "schema": "kit-agent-roles/1",
-  "doc": "The one table of the kit's Claude Code agents. tools/install_agents.py renders agents/generic/*.md and agents/xenosaga/*.md from this file, agents/templates/<template>.md and the keyed sections of agents/games/<flavour>.md. Edit this file, a template or a games file, then run `tools/install_agents.py render`; never edit a rendered file. Models, effort and tool restrictions are copied from the KOS-MOS pack's table (models_from); change them there first, then here. The four matchers' form ceilings and classes are that table's stock_lane tiers (momo-stock 4, chaos-stock 15, ziggy-stock 40, kosmos-stock 40: the pack's match_kit lane), not its TU-queue rows of the same persona (momo-decompiler 6, chaos-decompiler 30 with trivial and easy); the iop-matcher row is the pack's nephilim-decompiler. The Xenosaga names carry a kit- prefix so they never collide with the pack-rendered agents a Xenosaga checkout may already track in .claude/agents.",
+  "doc": "The one table of the kit's Claude Code agents. tools/install_agents.py renders agents/generic/*.md and agents/xenosaga/*.md from this file, agents/templates/<template>.md and the keyed sections of agents/games/<flavour>.md. Edit this file, a template or a games file, then run `tools/install_agents.py render`; never edit a rendered file. Models, effort and tool restrictions are copied from the KOS-MOS pack's table (models_from); change them there first, then here. The four matchers' form ceilings and classes are that table's stock_lane tiers (momo-stock 4, chaos-stock 15, ziggy-stock 40, kosmos-stock 40: the pack's match_kit lane), not its TU-queue rows of the same persona (momo-decompiler 6, chaos-decompiler 30 with trivial and easy); the iop-matcher row is the pack's nephilim-decompiler. The Xenosaga names carry a kit- prefix so they never collide with the pack-rendered agents a Xenosaga checkout may already track in .claude/agents. The scout and the cw-matcher are the kit's own roles (added 2026-11-28 with the bring-up pipeline and the CodeWarrior lane); the pack's table has no row for them, so they reuse the orchestrator's and the iop-matcher's model and effort.",
   "models_from": "KOS-MOS config/agent-routing.json 2026-11-10 (claude rows of `agents` and `matchers` for models and effort; `stock_lane.tiers` for the matcher ceilings and classes)",
   "no_progress_stop": 4,
   "flavours": {
-    "generic": {"title": "generic", "games_file": "agents/games/generic.md"},
-    "xenosaga": {"title": "Xenosaga", "games_file": "agents/games/xenosaga.md",
-                 "episodes": ["xenosaga-1", "xenosaga-2", "xenosaga-3"]}
+    "generic": {
+      "title": "generic",
+      "games_file": "agents/games/generic.md"
+    },
+    "xenosaga": {
+      "title": "Xenosaga",
+      "games_file": "agents/games/xenosaga.md",
+      "episodes": [
+        "xenosaga-1",
+        "xenosaga-2",
+        "xenosaga-3"
+      ]
+    }
   },
   "roles": [
     {
@@ -39,7 +49,10 @@
       "disallowed_tools": "Agent, Workflow",
       "permission_mode": "acceptEdits",
       "forms": 4,
-      "classes": ["trivial", "easy"],
+      "classes": [
+        "trivial",
+        "easy"
+      ],
       "next": "matcher-t2",
       "description_generic": "Tier T1 matcher (trivial/easy functions): matches ONE function to byte-identical, readable C in a private decomp-compat-kit match_kit sandbox; the kit's compiled bytes and anti-cheat lint decide. Launched by decomp-orchestrator with FUNCTION and CEILING in the prompt.",
       "description_xenosaga": "Tier T1 matcher (trivial/easy functions; most Episode I Java natives): matches ONE Xenosaga function to byte-identical, readable C in a private decomp-compat-kit match_kit sandbox. Launched by kit-shion-orchestrator with FUNCTION and CEILING in the prompt.",
@@ -58,7 +71,10 @@
       "disallowed_tools": "Agent, Workflow",
       "permission_mode": "acceptEdits",
       "forms": 15,
-      "classes": ["medium", "unknown"],
+      "classes": [
+        "medium",
+        "unknown"
+      ],
       "next": "matcher-t3",
       "description_generic": "Tier T2 matcher (medium functions and T1 misses): matches ONE function to byte-identical, readable C in a private decomp-compat-kit match_kit sandbox; the kit's compiled bytes and anti-cheat lint decide. Launched by decomp-orchestrator with FUNCTION and CEILING in the prompt.",
       "description_xenosaga": "Tier T2 matcher (medium functions and T1 misses): matches ONE Xenosaga function to byte-identical, readable C in a private decomp-compat-kit match_kit sandbox. Launched by kit-shion-orchestrator with FUNCTION and CEILING in the prompt.",
@@ -77,7 +93,10 @@
       "disallowed_tools": "Agent, Workflow",
       "permission_mode": "acceptEdits",
       "forms": 40,
-      "classes": ["hard", "cop2"],
+      "classes": [
+        "hard",
+        "cop2"
+      ],
       "next": "matcher-t4",
       "description_generic": "Tier T3 matcher (hard and COP2 functions and T2 misses): matches ONE function to byte-identical, readable C in a private decomp-compat-kit match_kit sandbox; the kit's compiled bytes and anti-cheat lint decide. Launched by decomp-orchestrator with FUNCTION and CEILING in the prompt.",
       "description_xenosaga": "Tier T3 matcher (hard and COP2 functions and T2 misses): matches ONE Xenosaga function to byte-identical, readable C in a private decomp-compat-kit match_kit sandbox. Launched by kit-shion-orchestrator with FUNCTION and CEILING in the prompt.",
@@ -96,7 +115,9 @@
       "disallowed_tools": "Agent, Workflow",
       "permission_mode": "acceptEdits",
       "forms": 40,
-      "classes": ["huge"],
+      "classes": [
+        "huge"
+      ],
       "next": null,
       "description_generic": "Tier T4 matcher (huge functions and T3 misses; last tier): matches ONE function to byte-identical, readable C in a private decomp-compat-kit match_kit sandbox; the kit's compiled bytes and anti-cheat lint decide. Launched by decomp-orchestrator with FUNCTION and CEILING in the prompt.",
       "description_xenosaga": "Tier T4 matcher (huge functions and T3 misses; last tier): matches ONE Xenosaga function to byte-identical, readable C in a private decomp-compat-kit match_kit sandbox. Launched by kit-shion-orchestrator with FUNCTION and CEILING in the prompt.",
@@ -205,10 +226,51 @@
       "disallowed_tools": "Agent, Workflow",
       "permission_mode": "acceptEdits",
       "forms": 30,
-      "classes": ["IOP modules (MIPS-I .irx)"],
+      "classes": [
+        "IOP modules (MIPS-I .irx)"
+      ],
       "next": null,
       "description_generic": "IOP lane matcher: one function of an IOP module (MIPS-I, .irx) to byte-identical, readable C, judged by the upstream project's own linked comparison at the original addresses (match_kit judges EE code only). Launched by decomp-orchestrator with FUNCTION, MODULE and CEILING in the prompt.",
       "description_xenosaga": "IOP lane matcher for the Xenosaga sound driver (Episode I SSD.IRX / RSSD.IRX, MIPS-I): one function to byte-identical, readable C, judged by the upstream's own linked comparison at the original addresses (match_kit judges EE code only). Launched by kit-shion-orchestrator with FUNCTION, MODULE and CEILING in the prompt.",
+      "extra_generic": "",
+      "extra_xenosaga": ""
+    },
+    {
+      "id": "cw-matcher",
+      "generic_name": "cw-matcher",
+      "xenosaga_name": "kit-jr-decompiler",
+      "template": "cw-matcher",
+      "tier": "CodeWarrior lane",
+      "model": "claude-sonnet-5",
+      "effort": "high",
+      "tools": null,
+      "disallowed_tools": "Agent, Workflow",
+      "permission_mode": "acceptEdits",
+      "forms": 30,
+      "classes": [
+        "functions Metrowerks CodeWarrior built (sq callee saves)"
+      ],
+      "next": null,
+      "description_generic": "CodeWarrior lane matcher: ONE function that Metrowerks CodeWarrior built to byte-identical, readable C, judged by decomp-compat-kit cw_verify.py with the project's mwccps2 contract and the anti-cheat lint (match_kit judges ee-gcc code only). Launched by decomp-orchestrator with FUNCTION and CEILING in the prompt.",
+      "description_xenosaga": "CodeWarrior lane matcher (cw_verify.py, mwccps2). No Xenosaga executable is CodeWarrior-built, so this agent is not launched in a Xenosaga wave; it is rendered so both sets carry every role. Launched by kit-shion-orchestrator with FUNCTION and CEILING in the prompt.",
+      "extra_generic": "",
+      "extra_xenosaga": ""
+    },
+    {
+      "id": "scout",
+      "generic_name": "game-scout",
+      "xenosaga_name": "kit-allen-scout",
+      "template": "scout",
+      "model": "claude-sonnet-5",
+      "effort": "medium",
+      "tools": null,
+      "disallowed_tools": "Agent, Workflow",
+      "permission_mode": null,
+      "forms": null,
+      "classes": null,
+      "next": null,
+      "description_generic": "Brings up ONE PS2 game nobody has prepared with decomp-compat-kit: compiler fingerprint, overlay records, a function table for a stripped image, donor names, triage and the compile-contract sweep, written down as a game page and a target manifest. Measures and reports; never matches, never edits source, never fetches or runs a download. Launched by decomp-orchestrator with IMAGE and OUT in the prompt, or run as the main agent with `claude --agent game-scout`.",
+      "description_xenosaga": "Brings up ONE Xenosaga build nobody has prepared (a prototype, a demo, another region) with decomp-compat-kit: fingerprint, overlays, function table, sibling and donor names, triage, written down as a game page and a target manifest. Measures and reports; never matches, never edits source, never fetches or runs a download. Launched by kit-shion-orchestrator with IMAGE and OUT in the prompt.",
       "extra_generic": "",
       "extra_xenosaga": ""
     }

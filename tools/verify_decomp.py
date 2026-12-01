@@ -1417,7 +1417,7 @@ class Target:
         """verify_decomp's contract dict (cc1, ee_as, cc1_flags, as_flags relative to the
         toolchains directory) for contract NAME, or None."""
         c = self.contracts.get(name) if name else None
-        if not c:
+        if not c or c.get("kind", "ee-gcc") != "ee-gcc":     # e.g. "mwccps2": judged by cw_verify.py, not here
             return None
         return dict(cc1=c["cc1"], ee_as=c["as"], cc1_flags=c.get("cc1_flags", ""),
                     as_flags=c.get("as_flags", "-EL -m5900 -mabi=eabi -I ."), contract=name)

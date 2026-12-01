@@ -59,7 +59,7 @@ SHF_EXECINSTR = 4
 STT_FUNC = 2
 OP_SPECIAL, OP_ADDIU, OP_LUI, OP_COP1, OP_LQ, OP_SQ, OP_SW, OP_SD = 0, 9, 0x0F, 0x11, 0x1E, 0x1F, 0x2B, 0x3F
 OP_LWC1, OP_LDC1 = 0x31, 0x35
-SP, AT = 29, 1
+SP, AT, RA = 29, 1, 31
 
 VENDOR_PATTERNS = [
     ("metrowerks", rb"MW MIPS C Compiler[ -~]{0,40}"),
@@ -71,7 +71,9 @@ VENDOR_PATTERNS = [
     ("sn", rb"SN Systems[ -~]{0,40}"),
     ("sn", rb"ProDG[ -~]{0,40}"),
 ]
-BANNER = re.compile(rb"PsII(lib[A-Za-z0-9]{2,10}) ?(\d{4})")
+# the name field is padded to eight characters ("libmc   3000", "libdbc  3000"): one optional space
+# missed six of the ten banners of an SDK 3.0.0 title (Wild Arms 4)
+BANNER = re.compile(rb"PsII(lib[A-Za-z0-9]{2,10}) {0,6}(\d{4})")
 STAMP = re.compile(rb"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ 0-3]\d (?:19|20)\d\d(?: ?\d\d:\d\d:\d\d)?")
 SOURCE_PATH = re.compile(rb"(?<![ -~])(?:[A-Za-z0-9_.:+-]*[/\\])*[A-Za-z_][A-Za-z0-9_+-]{1,40}(?:\.[A-Za-z0-9_+-]+)*\.(?:euc\.c|cpp|cc|cxx|c|s|h)(?![ -~])")
 
@@ -312,7 +314,8 @@ FLOAT_MIN_PROLOGUES, FLOAT_MIN_SITES = 50, 100       # below these the float-con
 def census(img: Image) -> dict:
     c = dict(prologues=0, save_style=collections.Counter(), stride=collections.Counter(),
              sd_sp=0, sq_sp=0, sw_sp=0, lq=0, sq=0, div=0, divu=0, div_s=0, float_immediates=0,
-             float_pool_loads=0, mult3=0, words=0, div_s_padded=0, sqrt_s=0, sqrt_s_padded=0)
+             float_pool_loads=0, mult3=0, words=0, div_s_padded=0, sqrt_s=0, sqrt_s_padded=0,
+             sq_ra_save=collections.Counter())
     for blob, _va in img.code:
         n = len(blob) // 4
         words = struct.unpack_from(E + f"{n}I", blob, 0)
@@ -354,12 +357,25 @@ def census(img: Image) -> dict:
             prev_lui = rt if op == OP_LUI else None
             if op == OP_ADDIU and rs == SP and rt == SP and w & 0x8000:
                 offs = dict(sd=[], sq=[], sw=[])
+                ra_with, callee_sq = None, 0
                 for w2 in words[i + 1:min(i + 20, n)]:
                     op2, base2 = w2 >> 26, (w2 >> 21) & 31
                     if base2 == SP and op2 in (OP_SD, OP_SQ, OP_SW):
-                        offs[{OP_SD: "sd", OP_SQ: "sq", OP_SW: "sw"}[op2]].append(w2 & 0xFFFF)
+                        kind = {OP_SD: "sd", OP_SQ: "sq", OP_SW: "sw"}[op2]
+                        offs[kind].append(w2 & 0xFFFF)
+                        reg = (w2 >> 16) & 31
+                        if reg == RA and ra_with is None:
+                            ra_with = kind
+                        elif kind == "sq" and (16 <= reg <= 23 or reg == 30):
+                            callee_sq += 1
                     elif op2 in (2, 3) or (op2 == 0 and (w2 & 0x3F) in (8, 9)):
                         break
+                # a frame whose callee-saved registers go down with sq is not ee-gcc; how it keeps
+                # $ra dates the CodeWarrior release (R3.0 moved it from sq/lq to sd/ld). Counted on
+                # one sq save already: `sd ra; sq s0` is the commonest small frame and the two-save
+                # rule below does not see it.
+                if callee_sq and ra_with:
+                    c["sq_ra_save"][ra_with] += 1
                 best = max(offs, key=lambda k: len(offs[k]))
                 if len(offs[best]) >= 2:
                     c["prologues"] += 1
@@ -369,6 +385,7 @@ def census(img: Image) -> dict:
                     c["stride"][f"{best}/{stride}"] += 1
     c["save_style"] = dict(c["save_style"].most_common())
     c["stride"] = dict(c["stride"].most_common(4))
+    c["sq_ra_save"] = dict(c["sq_ra_save"].most_common())
     return c
 
 
@@ -466,6 +483,19 @@ def verdict(img: Image, s: dict, c: dict, startup: dict | None = None) -> dict:
                                "2000 on (SDK 1.0-era ee-gcc, or another compiler with SCE libraries linked)")
     else:
         name, conf = "unknown (no prologues found)", "none"
+    ra = c.get("sq_ra_save") or {}
+    if ("metrowerks" in families or dominant == "sq") and sum(ra.values()) >= 5:
+        n_sd, n_sq, n_all = ra.get("sd", 0), ra.get("sq", 0), sum(ra.values())
+        if n_sd * 10 >= n_all * 9:
+            reasons.append(f"return address saved with sd in {n_sd} of {n_all} sq-saving frames: CodeWarrior for PS2 R3.0 "
+                           "or later (its release note: ra moved from sq/lq to sd/ld); the release itself needs a "
+                           "compile (cw_verify.py sweep)")
+        elif n_sq * 10 >= n_all * 9:
+            reasons.append(f"return address saved with sq in {n_sq} of {n_all} sq-saving frames: a CodeWarrior for PS2 "
+                           "before R3.0 (or SN ProDG); R3.0 and later use sd")
+        else:
+            footnotes.append(f"return address in sq-saving frames: sd {n_sd}, sq {n_sq} of {n_all}: two compiler "
+                             "generations in one image (a library built with an older CodeWarrior?)")
     for v in s["vendor"]:
         if v["family"] == "gnu":
             reasons.append("GNU string: " + v["text"])
@@ -502,9 +532,22 @@ def fingerprint(path_name: str, data: bytes, base=None, sidecar=None) -> dict:
                            load_addr=f"{img.mwo3['load_addr']:#x}",
                            text=img.mwo3["text_size"], data=img.mwo3["data_size"], bss=img.mwo3["bss_size"])
     if img.elf:
+        segs = img.elf["segments"]
+        empty = [x for x in segs if not x["filesz"]]
+        # A CodeWarrior root program reserves one empty PT_LOAD per overlay (Silent Hill 2: 51,
+        # Wild Arms 4: 285). Listed one by one they made a 29 KB report; grouped by address they
+        # are the overlay map. Up to 16 empty segments are still listed in place.
+        listed = segs if len(empty) <= 16 else [x for x in segs if x["filesz"]]
         rec["elf"] = dict(type=f"{img.elf['type']:#x}", flags=f"{img.elf['flags']:#x}", entry=f"{img.elf['entry']:#x}",
+                          segment_count=len(segs),
                           segments=[dict(va=f"{x['va']:#x}", filesz=f"{x['filesz']:#x}", memsz=f"{x['memsz']:#x}",
-                                         flags=x["flags"]) for x in img.elf["segments"]])
+                                         flags=x["flags"]) for x in listed])
+        if empty:
+            groups = collections.OrderedDict()
+            for x in empty:
+                groups.setdefault(x["va"], []).append(x["memsz"])
+            rec["elf"]["empty_segments"] = [dict(va=f"{va:#x}", count=len(ms), memsz_min=f"{min(ms):#x}",
+                                                 memsz_max=f"{max(ms):#x}") for va, ms in groups.items()]
     rec["verdict"] = verdict(img, s, c, startup)
     return rec
 
@@ -520,6 +563,11 @@ def report(rec: dict, verbose=False) -> str:
         m = rec["mwo3"]
         lines.append(f"  MWo{m['version']} '{m['name']}' id {m['overlay_id']} at {m['load_addr']}: "
                      f"text {m['text']:#x} data {m['data']:#x} bss {m['bss']:#x}")
+    slots = (rec.get("elf") or {}).get("empty_segments") or []
+    if sum(g["count"] for g in slots) >= 2:
+        lines.append(f"  overlay slots: {sum(g['count'] for g in slots)} empty PT_LOAD segments: "
+                     + ", ".join(f"{g['va']} x{g['count']}" for g in slots[:8]) + (" ..." if len(slots) > 8 else "")
+                     + "  (find_overlays.py --elf maps them to the overlay records on the disc)")
     if rec.get("startup") and rec["startup"]["kind"] != "other":
         lines.append(f"  startup: {rec['startup']['kind']} ({rec['startup']['registers_zeroed']} registers zeroed at the entry)")
     if c["prologues"]:
@@ -527,6 +575,8 @@ def report(rec: dict, verbose=False) -> str:
         lines.append(f"          sd(sp) {c['sd_sp']}  sq(sp) {c['sq_sp']}  sw(sp) {c['sw_sp']}  lq/sq {c['lq']}/{c['sq']}  "
                      f"div/divu {c['div']}/{c['divu']}  div.s {c['div_s']} (nop;nop-padded {c['div_s_padded']})  sqrt.s {c['sqrt_s']} "
                      f"(padded {c['sqrt_s_padded']})  mult3 {c['mult3']}  float imm/pool {c['float_immediates']}/{c['float_pool_loads']}")
+        if c.get("sq_ra_save"):
+            lines.append(f"          ra in sq-saving frames: {c['sq_ra_save']}")
     if s["comment"]:
         lines.append("  .comment: " + " | ".join(s["comment"][:4]))
     if s["vendor"] and verbose:
@@ -684,6 +734,30 @@ def self_test() -> int:
         and r["verdict"]["float_constants"] == "2.96-like"
     r = fingerprint("mw", mw)
     checks["float-not-run"] = r["verdict"]["float_constants"] is None
+    # banner names are padded to eight characters: one, two and three spaces before the version
+    r = fingerprint("pad", build_elf(SD_PROLOGUE + b"PsIIlibcdvd 3000\0PsIIlibdbc  3000\0PsIIlibmc   3000\0PsIIlibkernl3000\0"))
+    checks["banner-padding"] = [b["library"] for b in r["strings"]["banners"]] == ["libcdvd", "libdbc", "libkernl", "libmc"] \
+        and all(b["release"] == "3.0.0.0" for b in r["strings"]["banners"])
+    # CodeWarrior R3.0+ keeps ra with sd beside sq callee saves; before R3.0 everything is sq
+    cw30 = asm(0x27BDFFE0, 0xFFBF0010, 0x7FB00000, 0x03E00008, 0x27BD0020)      # sd ra ; sq s0
+    cw2x = asm(0x27BDFFE0, 0x7FBF0010, 0x7FB00000, 0x03E00008, 0x27BD0020)      # sq ra ; sq s0
+    r = fingerprint("r30", build_elf(cw30 * 8 + SQ_PROLOGUE, comment=b"MW MIPS C Compiler (2.4.1.01)\0"))
+    checks["ra-census"] = r["census"]["sq_ra_save"] == {"sd": 8, "sq": 1} \
+        and any("two compiler generations" in f for f in r["verdict"]["footnotes"])
+    checks["ra-sd-reason"] = any("R3.0 or later" in x for x in fingerprint("r30", build_elf(cw30 * 12, comment=b"MW MIPS C Compiler (2.4.1.01)\0"))["verdict"]["reasons"])
+    checks["ra-sq-reason"] = any("before R3.0" in x for x in fingerprint("r2x", build_elf(cw2x * 12, comment=b"MW MIPS C Compiler (2.4.1.01)\0"))["verdict"]["reasons"])
+    checks["ra-gcc-silent"] = not fingerprint("gnu", gnu)["census"]["sq_ra_save"].get("sd")
+    # an overlay root: one file-backed PT_LOAD and 40 empty ones at two addresses, grouped
+    root = bytearray(build_elf(SQ_PROLOGUE * 3, comment=b"MW MIPS C Compiler (2.4.1.01)\0"))
+    extra = b"".join(struct.pack(E + "8I", PT_LOAD, 0, 0x6E0000 if k < 30 else 0x1AD0000, 0, 0, 0x100 * (k + 1), 7, 16) for k in range(40))
+    phoff = len(root)
+    root += bytes(root[52:84]) + extra
+    struct.pack_into(E + "I", root, 0x1C, phoff)
+    struct.pack_into(E + "H", root, 0x2C, 41)
+    r = fingerprint("root", bytes(root))
+    checks["slots-grouped"] = r["elf"]["segment_count"] == 41 and len(r["elf"]["segments"]) == 1 \
+        and [(g["va"], g["count"]) for g in r["elf"]["empty_segments"]] == [("0x6e0000", 30), ("0x1ad0000", 10)] \
+        and "overlay slots: 40" in report(r) and len(json.dumps(r)) < 6000
     ok = all(checks.values())
     print(json.dumps(dict(self_test="ok" if ok else "fail", checks=checks)))
     return 0 if ok else 1

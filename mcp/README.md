@@ -45,14 +45,15 @@ the model never chooses them (the 2026-07-28 revision deprecates roots).
 | stage | tools |
 |---|---|
 | health | `doctor` |
-| identify | `identify_fingerprint`, `identify_unwrap` |
-| name | `name_lookup`, `name_transfer_symbols` |
+| identify | `identify_fingerprint`, `identify_unwrap`, `identify_overlays` |
+| name | `name_lookup`, `name_transfer_symbols`, `name_estimate_functions` |
 | triage | `triage_function`, `triage_unit` |
 | probe | `probe_toolchain_start` (job) |
 | verify | `verify_tu`, `verify_unit_start` (job), `job_status` |
 | match | `match_init`, `match_card`, `match_disasm`, `match_source`, `match_write_function`, `match_edit`, `match_check`, `match_verdict`, `match_best`, `match_patch`, `match_list` |
+| CodeWarrior lane | `cw_init`, `cw_disasm`, `cw_data`, `cw_write`, `cw_check`, `cw_verdict`, `cw_best`, `cw_verify_file`, `cw_sweep_start` (job) |
 
-Resources: `kit://docs/{playbook|toolchain-differences|corpus|codewarrior|sdk-archive|tools|mcp|history|games|readme}`,
+Resources: `kit://docs/{playbook|cw-playbook|bringup|toolchain-differences|corpus|codewarrior|sdk-archive|tools|mcp|history|games|readme}`,
 `kit://sandbox/{function}/card`, `kit://sandbox/{function}/budget`.
 Prompt: `match_one_function(function, ceiling)`, the stock-lane worker brief.
 
@@ -338,6 +339,59 @@ ov04   identical: 23/23  (100.0%)   differing: 0   unverifiable: 0   unknown sym
 The six are `main/tu334` (`TiDynamicsColl.c`), recorded `-G0` upstream and 15 of 15 at
 `-G8`. In process: `doctor` `ok: true`, `name_lookup func_00A919C8` returns its OV04 row,
 `verify_tu ov04/tu019` judges against OV04.OVL.
+
+## Wild Arms 4 (2026-11-28): a game nobody had prepared, and the CodeWarrior lane
+
+The first run on a title with no upstream, no symbols and a CodeWarrior
+compiler (`docs/games/wild-arms-4.md`), driven through the registered
+Xenosaga servers' path-taking tools and the command line. What it broke and
+what was added:
+
+- **`identify_fingerprint` returned `report: null` with rc 0.** `run()` caps
+  the stdout it returns at `TEXT_LIMIT` (12,000 characters) and the parsers
+  read the capped copy; this boot ELF has 286 program headers and a 29 KB
+  report. Fixed twice over: the parsers read the whole output (`parsed()`),
+  and the fingerprint reports empty PT_LOAD segments as groups (4 KB there).
+  A tool that prints no JSON now returns an `error`, never a bare null.
+  `identify_unwrap` drops the empty segments of an overlay root from its
+  answer and says how many.
+- **The compiler-family gate let CodeWarrior frames through.** It took the
+  majority save style of the prologue, and CodeWarrior for PS2 R3.0 and later
+  keeps `$ra` with `sd`: `sd ra; sq s0` counted one of each and read as `sd`.
+  One `sq` save now decides, and a frame that names no compiler (a leaf, `sd
+  ra` alone) is judged by the address run it lies in (`find_functions.py`'s
+  link-map sketch, cached per file): refused inside a CodeWarrior run, opened
+  inside an ee-gcc one. The refusal names the CodeWarrior lane.
+- **`identify_overlays`** wraps `find_overlays.py` (records packed in data
+  files, the slot rule against the boot ELF, carving) and
+  **`name_estimate_functions`** wraps `find_functions.py` (a function table
+  for a stripped image, the link-map sketch, a control against transfer TSVs).
+  Both return summaries, never the rows.
+- **The CodeWarrior lane.** With `DECOMP_TARGET` naming a manifest whose
+  contract has `"kind": "mwccps2"`, `cw_init` opens a sandbox for one function,
+  `cw_disasm` shows the original, `cw_data` the block of data around an address, `cw_write` replaces the sandbox's one source
+  file, `cw_check` charges a form and prints the verdict, `cw_verdict` and
+  `cw_best` close the loop; `cw_verify_file` judges a whole file and harvests
+  addresses; `cw_sweep_start` runs a release-by-flags sweep as a job. The
+  contract, the image and the symbol table come from the manifest, never from
+  the model. `doctor` reports the contract under `codewarrior` (compiler
+  present, Wine runner) and no longer reads a `cc1` out of it.
+
+Registration for such a title (a fifth server; the manifest is the one shown
+in `docs/TOOLS.md`, "The CodeWarrior lane"):
+
+```sh
+claude mcp add --scope user ps2decomp-wa4 \
+  -e "DECOMP_TARGET=PROJECT/decomp-target.json" \
+  -e "CW_SANDBOXES=$HOME/.cache/decomp-match-cw-wa4" \
+  -e "EE_ROOTFS=$HOME/ee-rootfs" \
+  -- KIT/.venv/bin/python KIT/mcp/server.py
+```
+
+Measured outside the server with the same tool (`cw_verify.py`): fourteen
+functions Tier A, about 13 seconds per check. Not yet exercised over stdio: the
+`cw_*` tools and the two new identify/name tools have unit tests
+(`mcp/test_server.py`, 36 tests, no docker, no Wine) and no live client run.
 
 ## Not yet
 

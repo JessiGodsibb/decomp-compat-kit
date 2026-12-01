@@ -78,6 +78,7 @@ BINARY = os.environ.get("DECOMP_BINARY", "SLUS_204.69")
 UNIT = os.environ.get("DECOMP_UNIT", "main")
 ROOTFS = Path(os.environ.get("EE_ROOTFS", Path.home() / "ee-rootfs")).expanduser()
 SYMBOLS = Path(os.environ["DECOMP_SYMBOLS"]).expanduser() if os.environ.get("DECOMP_SYMBOLS") else KIT / "symbols" / "symbols.csv"
+CW_SANDBOXES = Path(os.environ.get("CW_SANDBOXES", Path.home() / ".cache" / "decomp-match-cw")).expanduser()
 
 
 def _load_target():
@@ -117,7 +118,7 @@ TEXT_LIMIT = 12000            # characters of tool stdout returned before trunca
 DOCS = {"playbook": "MATCHING-PLAYBOOK.md", "toolchain-differences": "TOOLCHAIN-DIFFERENCES.md",
         "corpus": "CORPUS.md", "codewarrior": "CODEWARRIOR.md", "sdk-archive": "SDK-ARCHIVE.md",
         "tools": "TOOLS.md", "mcp": "MCP.md", "history": "HISTORY.md", "games": "games/README.md",
-        "readme": "../README.md"}
+        "readme": "../README.md", "bringup": "BRINGUP.md", "cw-playbook": "CODEWARRIOR-PLAYBOOK.md"}
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 LOCAL_WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
@@ -131,9 +132,13 @@ server = MCPServer(
         "function) -> match_card / match_disasm (evidence) -> match_write_function (your C) -> "
         "match_check with one changed hypothesis per call -> repeat until MATCH, a NO PROGRESS or "
         "ceiling stop, or an UNVERIFIABLE stop -> match_verdict -> match_patch. The tool decides "
-        "exactness; never claim a match the check did not print. Read kit://docs/playbook once. The kit "
-        "compiles with SCE ee-gcc only: on a CodeWarrior or ProDG original (doctor reports the family) only the "
-        "ee-gcc minority can match, and match_init refuses sq-prologue functions; kit://docs/codewarrior says why."),
+        "exactness; never claim a match the check did not print. Read kit://docs/playbook once. The match_* "
+        "and verify_* tools compile with SCE ee-gcc: on a CodeWarrior or ProDG original (doctor reports the "
+        "family) they serve only the ee-gcc minority (Sony SDK, libc, middleware), and match_init refuses "
+        "CodeWarrior-built functions. Those go through the CodeWarrior lane, the same loop with mwccps2: "
+        "cw_init -> cw_disasm -> cw_write -> cw_check (one hypothesis per call) -> cw_verdict; "
+        "kit://docs/codewarrior and kit://docs/cw-playbook. A new, stripped game starts with "
+        "identify_fingerprint, identify_overlays and name_estimate_functions (kit://docs/bringup)."),
 )
 
 
@@ -142,7 +147,18 @@ server = MCPServer(
 def env():
     e = dict(os.environ)
     e.setdefault("DECOMP_SANDBOXES", str(SANDBOXES))
+    e.setdefault("CW_SANDBOXES", str(CW_SANDBOXES))
     return e
+
+
+def cw_contract() -> dict | None:
+    """The CodeWarrior contract of the configured target (a contract with kind mwccps2), or None."""
+    if TARGET is None:
+        return None
+    c = (TARGET.contracts or {}).get(TARGET.default_contract) or {}
+    if c.get("kind") == "mwccps2":
+        return c
+    return next((x for x in (TARGET.contracts or {}).values() if x.get("kind") == "mwccps2"), None)
 
 
 def run(tool: str, args: list[str], timeout: int = 600) -> dict[str, Any]:
@@ -154,8 +170,16 @@ def run(tool: str, args: list[str], timeout: int = 600) -> dict[str, Any]:
         return dict(rc=124, stdout="", stderr=f"timed out after {timeout} s", command=shlex.join(cmd))
     out, err = done.stdout, done.stderr
     truncated = len(out) > TEXT_LIMIT
+    # `stdout` is what a client is shown (bounded); `_out` is the whole text, for the parsers
+    # of this module only. Parsing the bounded copy turned a 29 KB fingerprint report (a
+    # CodeWarrior root program with 286 program headers) into `report: null` with rc 0.
     return dict(rc=done.returncode, stdout=out[:TEXT_LIMIT], stderr=err[-3000:], truncated=truncated,
-                command=shlex.join(cmd))
+                command=shlex.join(cmd), _out=out)
+
+
+def parsed(r: dict):
+    """The JSON a tool printed, read from its whole output, never from the bounded copy."""
+    return parse_json_tail(r.get("_out") or r["stdout"])
 
 
 def parse_json_tail(text: str):
@@ -191,7 +215,7 @@ def binary_family(path: Path | None = None) -> dict[str, Any]:
     key = f"{p}:{st.st_size}:{int(st.st_mtime)}"
     if key not in _FAMILY_CACHE:
         r = run("fingerprint_elf.py", [str(p), "--json"], timeout=300)
-        rep = parse_json_tail(r["stdout"]) or {}
+        rep = parsed(r) or {}
         v = rep.get("verdict") or {}
         comp = v.get("compiler") or ""
         family = ("metrowerks" if comp.startswith("Metrowerks") else "sn" if comp.startswith("SN")
@@ -215,17 +239,88 @@ SAVE_RE = re.compile(r"^\s*(?:[0-9a-f]{8}:\s+[0-9a-f]{8}\s+)?(sq|sd|sw)\s+\$\w+,
 
 def prologue_style(function: str) -> dict[str, Any]:
     """The save style of the original's prologue (sq / sd / sw against $sp in its first 24
-    instructions), from match_kit's disassembly; needs no sandbox."""
+    instructions), from match_kit's disassembly; needs no sandbox. One `sq` save decides:
+    CodeWarrior for PS2 R3.0 and later keeps $ra with `sd` beside `sq` callee saves, so the
+    commonest small CodeWarrior frame (`sd ra; sq s0`) counts one of each and the majority
+    rule let it through as ee-gcc (Wild Arms 4). `callee_sd` says whether the frame shows
+    an ee-gcc save at all: a leaf or an ra-only frame names no compiler."""
     r = run("match_kit.py", ["disasm", function, "--range", "0:96", "--brief"], timeout=300)
     if r["rc"]:
         return dict(style=None, counts={}, error=r["stderr"][-300:] or r["stdout"][-300:])
     counts: dict[str, int] = {}
+    callee_sd = 0
     for line in r["stdout"].splitlines():
         m = SAVE_RE.match(line)
         if m:
             counts[m.group(1)] = counts.get(m.group(1), 0) + 1
-    style = max(counts, key=counts.get) if counts else None
-    return dict(style=style, counts=counts)
+            if m.group(1) == "sd" and not re.search(r"\$(ra|31)\b", line):
+                callee_sd += 1
+    style = "sq" if counts.get("sq") else (max(counts, key=counts.get) if counts else None)
+    return dict(style=style, counts=counts, callee_sd=callee_sd)
+
+
+_REGIONS_CACHE: dict[str, list] = {}
+
+
+def link_map_regions(path: Path | None = None) -> list:
+    """The address runs one compiler built, from find_functions.py's frames, cached per file
+    identity: in a CodeWarrior binary the ee-gcc runs are the Sony SDK, libc and middleware."""
+    p = path or (GAME / BINARY)
+    try:
+        st = p.stat()
+    except OSError:
+        return []
+    key = f"{p}:{st.st_size}:{int(st.st_mtime)}"
+    if key not in _REGIONS_CACHE:
+        fd, tmp = tempfile.mkstemp(prefix="ps2mcp-regions-", suffix=".json")
+        os.close(fd)
+        try:
+            r = run("find_functions.py", [str(p), "--json", tmp], timeout=300)
+            _REGIONS_CACHE[key] = (json.loads(Path(tmp).read_text()).get("regions") or []) if r["rc"] == 0 else []
+        except (OSError, ValueError):
+            _REGIONS_CACHE[key] = []
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+    return _REGIONS_CACHE[key]
+
+
+def region_style(va: int | None) -> str | None:
+    if va is None:
+        return None
+    for run_ in link_map_regions():
+        if run_["start"] <= va < run_["end"]:
+            return run_["style"]
+    return None
+
+
+def function_va(function: str) -> int | None:
+    if re.fullmatch(r"0x[0-9A-Fa-f]+", function):
+        return int(function, 16)
+    try:
+        import csv
+        with open(SYMBOLS) as fh:
+            for row in csv.DictReader(fh):
+                if row["name"] == function and row["binary"] == BINARY:
+                    return int(row["va"], 16)
+    except (OSError, KeyError, ValueError):
+        pass
+    m = re.fullmatch(r"(?:func|FUN|sub)_([0-9A-Fa-f]{6,8})", function)
+    return int(m.group(1), 16) if m else None
+
+
+def codewarrior_built(function: str) -> dict | None:
+    """Why FUNCTION is CodeWarrior/ProDG code no ee-gcc form can reproduce, or None. The frame
+    decides when it shows a save; a frame that names no compiler (a leaf, `sd ra` alone) is
+    judged by the link-map run its address lies in."""
+    pro = prologue_style(function)
+    if pro.get("style") == "sq":
+        return dict(prologue=pro, why="the original saves a register with sq")
+    if not pro.get("callee_sd"):
+        region = region_style(function_va(function))
+        if region == "cw":
+            return dict(prologue=pro, region=region,
+                        why="its frame names no compiler and its address lies in a run of sq-saving (CodeWarrior) functions")
+    return None
 
 
 def sandbox_path(function_or_path: str) -> Path:
@@ -326,8 +421,17 @@ def doctor() -> dict[str, Any]:
     checks = {}
     if TARGET is not None:
         tus = sum(len(TARGET.tus(u)) for u in TARGET.units)
+        cw = cw_contract()
         checks["target"] = dict(path=str(TARGET.path), name=TARGET.name, units=sorted(TARGET.units), tus=tus,
-                                contracts=sorted(TARGET.contracts), ok=tus > 0)
+                                contracts=sorted(TARGET.contracts), ok=tus > 0 or cw is not None)
+        if cw is not None:
+            tools = Path(os.path.expandvars(str(cw.get("tools", "")))).expanduser()
+            which = parsed(run("cw_run.py", ["--which"], timeout=60)) or {}
+            checks["codewarrior"] = dict(contract=TARGET.default_contract, tools=str(tools), flags=cw.get("flags"),
+                                         pragmas=cw.get("pragmas") or [], compiler_present=(tools / "mwccps2.exe").is_file(),
+                                         runner=which.get("runner"), runner_why=which.get("why"),
+                                         ok=(tools / "mwccps2.exe").is_file() and bool(which.get("ok")),
+                                         sandboxes=str(CW_SANDBOXES))
     checks["upstream"] = dict(path=str(UPSTREAM), ok=bool(UPSTREAM and (UPSTREAM / "config" / "tu-build.json").is_file()
                                                            or (UPSTREAM and (UPSTREAM / "config" / "objects").is_dir())
                                                            or TARGET is not None))
@@ -379,6 +483,8 @@ def doctor() -> dict[str, Any]:
             pins = {}
         rows = {}
         for name, c in TARGET.contracts.items():
+            if c.get("kind") == "mwccps2":            # judged by cw_verify.py, reported under `codewarrior`
+                continue
             cc1, ee_as = tc / c["cc1"], tc / c["as"]
             sha = hashlib.sha256(cc1.read_bytes()).hexdigest() if cc1.is_file() else None
             pin = pins.get(c["cc1"])
@@ -423,7 +529,12 @@ def doctor() -> dict[str, Any]:
 def identify_fingerprint(path: str, base: str | None = None, verbose: bool = False) -> dict[str, Any]:
     args = [path, "--json"] + (["--base", base] if base else []) + (["-v"] if verbose else [])
     r = run("fingerprint_elf.py", args, timeout=300)
-    return dict(report=parse_json_tail(r["stdout"]), rc=r["rc"], stderr=r["stderr"])
+    report = parsed(r)
+    out = dict(report=report, rc=r["rc"], stderr=r["stderr"])
+    if report is None:                      # never a silent null: say that the tool printed no JSON
+        out["error"] = "fingerprint_elf.py printed no JSON report"
+        out["text"] = r["stdout"][-1500:]
+    return out
 
 
 @server.tool(annotations=LOCAL_WRITE, description="Describe (or unwrap into out_dir) a code image that is not a plain "
@@ -432,10 +543,67 @@ def identify_fingerprint(path: str, base: str | None = None, verbose: bool = Fal
 def identify_unwrap(path: str, out_dir: str | None = None, base: str | None = None) -> dict[str, Any]:
     args = [path] + (["--out", out_dir] if out_dir else ["--describe"]) + (["--base", base] if base else [])
     r = run("unwrap_image.py", args, timeout=300)
-    return dict(result=parse_json_tail(r["stdout"]) or r["stdout"], rc=r["rc"], stderr=r["stderr"])
+    result = parsed(r)
+    if isinstance(result, dict) and len(result.get("segments") or []) > 24:
+        # an overlay root lists one empty segment per overlay: keep the file-backed ones and say how many were dropped
+        segs = result["segments"]
+        kept = [x for x in segs if str(x.get("filesz", x.get("size", "0x1"))) not in ("0x0", "0", 0)]
+        result = dict(result, segments=kept, segments_omitted=len(segs) - len(kept),
+                      note="empty segments omitted: identify_overlays maps them to the overlay records on the disc")
+    return dict(result=result or r["stdout"], rc=r["rc"], stderr=r["stderr"])
+
+
+@server.tool(annotations=LOCAL_WRITE, description="Find every Metrowerks overlay record (MWo1..MWo3) on a disc image, "
+             "in one file or in a directory tree, also when records are packed inside data files that no directory "
+             "entry names. With elf (the boot executable) it tests the rule program-header index == overlay id and "
+             "lists ids that were linked but are not on the disc; with carve_dir it writes each distinct record there.")
+def identify_overlays(path: str, elf: str | None = None, carve_dir: str | None = None) -> dict[str, Any]:
+    fd, tmp = tempfile.mkstemp(prefix="ps2mcp-overlays-", suffix=".json")
+    os.close(fd)
+    try:
+        args = [path, "--json", tmp] + (["--elf", elf] if elf else []) + (["--carve", carve_dir] if carve_dir else [])
+        r = run("find_overlays.py", args, timeout=900)
+        try:
+            rep = json.loads(Path(tmp).read_text())
+        except (OSError, ValueError):
+            return dict(error="find_overlays.py wrote no report", rc=r["rc"], stderr=r["stderr"][-800:], text=r["stdout"][-800:])
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    rows = rep.pop("rows", [])
+    rep["sample"] = [{k: v for k, v in x.items() if k != "sha256"} for x in rows[:12]]
+    return dict(report=rep, text=r["stdout"], rc=r["rc"])
 
 
 # ---------------------------------------------------------------- name
+
+@server.tool(annotations=LOCAL_WRITE, description="Estimate the function table of a stripped EE image (ELF, MWo overlay, "
+             "or flat with base): starts from jal targets, data pointers and the sweep, ends from the control flow, "
+             "plus the link-map sketch (address runs by save style: which compiler built what). Writes out_csv in the "
+             "kit's symbols.csv form (for triage, match and cw tools) and returns the summary, never the rows. names "
+             "are transfer TSVs (name_transfer_symbols): they name functions and score the estimate.")
+def name_estimate_functions(image: str, out_csv: str | None = None, out_funcs: str | None = None,
+                            callers: list[str] | None = None, names: list[str] | None = None,
+                            truth_csv: str | None = None, base: str | None = None) -> dict[str, Any]:
+    fd, tmp = tempfile.mkstemp(prefix="ps2mcp-functions-", suffix=".json")
+    os.close(fd)
+    try:
+        args = [image, "--json", tmp]
+        for flag, val in (("--csv", out_csv), ("--out", out_funcs), ("--truth", truth_csv), ("--base", base)):
+            if val:
+                args += [flag, val]
+        if callers:
+            args += ["--callers"] + list(callers)
+        if names:
+            args += ["--names"] + list(names)
+        r = run("find_functions.py", args, timeout=900)
+        try:
+            rep = json.loads(Path(tmp).read_text())
+        except (OSError, ValueError):
+            return dict(error="find_functions.py wrote no report", rc=r["rc"], stderr=r["stderr"][-800:], text=r["stdout"][-800:])
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    rep.pop("functions", None)
+    return dict(report=rep, text=r["stdout"], rc=r["rc"], csv=out_csv, funcs=out_funcs)
 
 @server.tool(annotations=READ_ONLY, description="Look a name or address up in the kit's symbol table: a substring "
              "of a name (case-insensitive) or a hex address (the covering symbol). Returns up to `limit` rows "
@@ -760,11 +928,12 @@ def match_init(function: str, forms: int = 30, compiler: str | None = None, auth
     fam = binary_family()
     warning = family_warning(fam)
     if warning:
-        pro = prologue_style(function)
-        if pro["style"] == "sq":
-            return dict(refused=True, rc=3, compiler_family=fam, prologue=pro,
-                        stopped="init refused: the original saves with sq (CodeWarrior/ProDG prologue) in a binary that "
-                                "fingerprints as " + fam["family"] + "; no ee-gcc form can match it, so no sandbox was opened",
+        cw = codewarrior_built(function)
+        if cw:
+            return dict(refused=True, rc=3, compiler_family=fam, prologue=cw["prologue"], region=cw.get("region"),
+                        stopped="init refused: " + cw["why"] + " (CodeWarrior/ProDG prologue) in a binary that "
+                                "fingerprints as " + fam["family"] + "; no ee-gcc form can match it, so no sandbox was "
+                                "opened. The CodeWarrior lane judges it: cw_init",
                         reasons=[warning])
     if compiler:
         args += ["--compiler", compiler]
@@ -773,7 +942,7 @@ def match_init(function: str, forms: int = 30, compiler: str | None = None, auth
     if no_progress_stop:
         args += ["--no-progress-stop", no_progress_stop]
     r = run("match_kit.py", args, timeout=900)
-    data = parse_json_tail(r["stdout"]) or {}
+    data = parsed(r) or {}
     data.update(rc=r["rc"], stderr=r["stderr"][-1500:] if r["rc"] else "")
     if r["rc"] == 3:
         data.setdefault("stopped", "init refused: see `refused` and `reasons`; more C cannot change this")
@@ -946,7 +1115,7 @@ def match_check(sandbox: str, hypothesis: str, full: bool = False, compiler: str
 def match_verdict(sandbox: str, full: bool = False) -> dict[str, Any]:
     sb = sandbox_path(sandbox)
     r = run("match_kit.py", ["verdict", str(sb)] + (["--full"] if full else []), timeout=900)
-    return dict(verdict=parse_json_tail(r["stdout"]), rc=r["rc"], text=r["stdout"] if full else "", stderr=r["stderr"][-800:] if r["rc"] not in (0, 1) else "")
+    return dict(verdict=parsed(r), rc=r["rc"], text=r["stdout"] if full else "", stderr=r["stderr"][-800:] if r["rc"] not in (0, 1) else "")
 
 
 @server.tool(annotations=LOCAL_WRITE, description="Restore the best form (lowest diff_words, never a CHEAT or "
@@ -982,6 +1151,135 @@ def match_list() -> dict[str, Any]:
                 except (ValueError, KeyError):
                     out.append(dict(sandbox=str(d), error="unreadable budget.json"))
     return dict(sandboxes=out)
+
+
+# ------------------------------------------------- the CodeWarrior lane (cw_verify.py)
+
+NO_CW = ("no CodeWarrior contract is configured: point DECOMP_TARGET at a decomp-target/1 manifest whose contract has "
+         "\"kind\": \"mwccps2\" (tools, flags, pragmas, as_of), its units and its symbols (docs/TOOLS.md, cw_verify.py)")
+
+
+def cw_run_tool(args: list, timeout: int = 900) -> dict[str, Any]:
+    if cw_contract() is None:
+        return dict(rc=2, stdout="", stderr=NO_CW, _out="")
+    return run("cw_verify.py", args, timeout=timeout)
+
+
+def cw_sandbox(function_or_path: str) -> Path:
+    p = Path(function_or_path).expanduser()
+    return p if p.is_absolute() else CW_SANDBOXES / function_or_path
+
+
+@server.tool(annotations=LOCAL_WRITE, description="CodeWarrior lane: open a private sandbox for one function of a "
+             "Metrowerks-built original (budget, compile contract, evidence card). Refused when the symbol table has "
+             "no address or no size for the name. Returns the sandbox path for the other cw_* tools.")
+def cw_init(function: str, forms: int = 30, author: str | None = None, seed: str | None = None,
+            unit: str | None = None) -> dict[str, Any]:
+    args = ["init", function, "--target", str(TARGET.path) if TARGET else "", "--forms", forms]
+    for flag, val in (("--author", author), ("--seed", seed), ("--unit", unit)):
+        if val:
+            args += [flag, val]
+    r = cw_run_tool(args)
+    data = parsed(r) or {}
+    data.update(rc=r["rc"], stderr=r["stderr"][-1200:] if r["rc"] else "")
+    if data.get("sandbox") and Path(data["sandbox"], "card.md").is_file():
+        data["card"] = Path(data["sandbox"], "card.md").read_text()
+    return data
+
+
+@server.tool(annotations=READ_ONLY, description="CodeWarrior lane: the evidence card and the original's disassembly of "
+             "one function, calls and $gp data named. range is START:END byte offsets inside the function.")
+def cw_disasm(function: str, range: str | None = None, unit: str | None = None) -> dict[str, Any]:
+    args = ["disasm", function, "--target", str(TARGET.path) if TARGET else ""] + (["--range", range] if range else []) \
+        + (["--unit", unit] if unit else [])
+    r = cw_run_tool(args, timeout=120)
+    return dict(text=r["stdout"], truncated=r.get("truncated", False), rc=r["rc"], stderr=r["stderr"][-600:] if r["rc"] else "")
+
+
+@server.tool(annotations=LOCAL_WRITE, description="CodeWarrior lane: replace the sandbox's one source file with your C "
+             "(declarations first, then the function). Charges nothing; cw_check judges it.")
+def cw_write(sandbox: str, c_text: str) -> dict[str, Any]:
+    sb = cw_sandbox(sandbox)
+    try:
+        budget = json.loads((sb / "budget.json").read_text())
+    except (OSError, ValueError):
+        return dict(error=f"{sb} is not a cw sandbox (no budget.json); open one with cw_init")
+    if not re.search(r"\b" + re.escape(budget["function"]) + r"\s*\(", c_text):
+        return dict(error=f"the text does not define {budget['function']}")
+    (sb / budget["source"]).write_text(c_text if c_text.endswith("\n") else c_text + "\n")
+    return dict(written=str(sb / budget["source"]), bytes=len(c_text), function=budget["function"])
+
+
+@server.tool(annotations=LOCAL_WRITE, description="CodeWarrior lane: compile the sandbox source with the contract's "
+             "mwccps2 and judge the function against the original: charges one form. hypothesis is the ONE thing this "
+             "form changes. IDENTICAL = every word equal and every relocation resolved; IDENTICAL-MASKED = equal with "
+             "fields masked (names the table lacks: a lead); CHEAT = a rule is broken. `stopped` is set at the ceiling "
+             "or NO PROGRESS: do not call again.")
+def cw_check(sandbox: str, hypothesis: str, full: bool = False) -> dict[str, Any]:
+    sb = cw_sandbox(sandbox)
+    if not (sb / "budget.json").is_file():
+        return dict(error=f"{sb} is not a cw sandbox (no budget.json); open one with cw_init")
+    r = run("cw_verify.py", ["form", str(sb), hypothesis] + (["--full"] if full else []), timeout=900)
+    lines = r["stdout"].splitlines()
+    out = dict(rc=r["rc"], verdict_line=lines[0] if lines else "", text=r["stdout"], stderr=r["stderr"][-800:] if r["rc"] not in (0, 2) else "")
+    if r["rc"] == 2:
+        out["stopped"] = "form ceiling or NO PROGRESS: call cw_best, then report your best form and next hypothesis"
+    elif r["rc"] == 3:
+        out["stopped"] = "tooling failure (no runner or compiler): not a C problem; report it"
+    return out
+
+
+@server.tool(annotations=READ_ONLY, description="CodeWarrior lane: the machine verdict of a sandbox (JSON): verdict, "
+             "tier (A resolved, B masked), compiler, diff_words, masked names, harvested addresses, cheats, best_form. "
+             "Charges nothing.")
+def cw_verdict(sandbox: str, full: bool = False) -> dict[str, Any]:
+    sb = cw_sandbox(sandbox)
+    if not (sb / "budget.json").is_file():
+        return dict(error=f"{sb} is not a cw sandbox (no budget.json)")
+    r = run("cw_verify.py", ["verdict", str(sb)] + (["--full"] if full else []), timeout=900)
+    return dict(verdict=parsed(r), rc=r["rc"], stderr=r["stderr"][-800:] if r["rc"] not in (0, 1) else "")
+
+
+@server.tool(annotations=LOCAL_WRITE, description="CodeWarrior lane: restore the lowest-diff form into the sandbox source "
+             "(on a tie the latest such form), or form N when given.")
+def cw_best(sandbox: str, form: int | None = None) -> dict[str, Any]:
+    r = run("cw_verify.py", ["best", str(cw_sandbox(sandbox))] + (["--form", str(form)] if form else []), timeout=60)
+    return dict(text=r["stdout"].strip(), rc=r["rc"])
+
+
+@server.tool(annotations=READ_ONLY, description="CodeWarrior lane: every absolute (lui/lo) address the image's functions "
+             "touch within span bytes of addr, with access kinds, site and function counts, names already given and "
+             "names proposed in other sandboxes. [addr] rows are address-taken: the real base of a struct or array. Use it "
+             "before naming a global the card lists as unnamed.")
+def cw_data(addr: str, span: str = "0x40", unit: str | None = None) -> dict[str, Any]:
+    args = ["data", addr, "--span", span, "--target", str(TARGET.path) if TARGET else ""] + (["--unit", unit] if unit else [])
+    r = cw_run_tool(args, timeout=120)
+    return dict(text=r["stdout"], rc=r["rc"], stderr=r["stderr"][-600:] if r["rc"] not in (0, 1) else "")
+
+
+@server.tool(annotations=LOCAL_WRITE, description="CodeWarrior lane: judge every function a C file defines against the "
+             "configured original with the target's mwccps2 contract (no sandbox, no budget: for a finished file or a "
+             "calibration source). Addresses the original encodes for unknown names are harvested into the target's "
+             "address file, where one name has one address.")
+def cw_verify_file(path: str, unit: str | None = None, full: bool = False) -> dict[str, Any]:
+    args = ["check", "--target", str(TARGET.path) if TARGET else ""] + (["--unit", unit] if unit else []) \
+        + (["--full"] if full else []) + [path]
+    r = cw_run_tool(args)
+    return dict(text=r["stdout"], truncated=r.get("truncated", False), rc=r["rc"], stderr=r["stderr"][-800:] if r["rc"] == 2 else "")
+
+
+@server.tool(annotations=LOCAL_WRITE, description="CodeWarrior lane: start a contract sweep in the background: the given "
+             "C files under every release directory x flag set, to find which mwccps2 and options reproduce a seed "
+             "set. Each compile takes up to a minute; poll with job_status.")
+def cw_sweep_start(sources: list[str], tools: list[str] | None = None, flags: list[str] | None = None) -> dict[str, Any]:
+    if cw_contract() is None:
+        return dict(error=NO_CW)
+    args = ["sweep", "--target", str(TARGET.path)]
+    for t in tools or []:
+        args += ["--tools", t]
+    for f in flags or []:
+        args += [f"--flags={f}"]
+    return start_job("cwsweep", "cw_verify.py", args + list(sources))
 
 
 # ---------------------------------------------------------------- resources and prompt

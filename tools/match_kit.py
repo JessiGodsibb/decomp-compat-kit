@@ -938,7 +938,10 @@ def tooling_blocker(count, verifier_id):
 
 # ---------------------------------------------------------------- anti-cheat
 
-PLACEHOLDER = re.compile(r'\b(arg\d+|unk_?\w*|var_?\w*|field_0x\w+|temp\d*|tmp\d*|sp[0-9A-Fa-f]{2,}|D_[0-9A-Fa-f]{8})\b')
+# Decompiler placeholders: arg0, unk_1C / unk1C, var_s0 / var1, field_0x10, temp / temp1, tmp, sp1C (m2c's
+# stack names: upper-case hex), D_00446260. The first version (`unk_?\w*`, `var_?\w*`, `sp[0-9A-Fa-f]{2,}`)
+# also flagged `unknown`, `variant`, `speed`, `space` and `spec`: a worker naming a member `speed` got a CHEAT.
+PLACEHOLDER = re.compile(r'\b(arg\d+|unk(?:_\w*|\d\w*)?|var(?:_\w*|\d*)|field_0x\w+|temp\d*|tmp\d*|sp[0-9A-F]{2,}|D_[0-9A-Fa-f]{8})\b')
 RULES = [
     ('inline-asm', re.compile(r'\b(__asm__|asm)\s*(volatile\s*)?\(|\.word\b'), 'inline assembly or .word in C'),
     ('offset-cast', re.compile(r'\(\s*[\w\s]+\*+\s*\)\s*\(\s*\(?\s*[\w\.\->]+\s*\)?\s*[+-]\s*(0x[0-9A-Fa-f]+|\d+|[A-Z][A-Z0-9_]{2,})\s*\)'),
@@ -1283,6 +1286,10 @@ def self_test():
                 dict(n=3, diff_words=2, tu_matches=4, verdict='REORDER', regression=True), dict(n=4, diff_words=4, tu_matches=5, verdict='REORDER')]
     p = progress_state(poisoned)
     checks['progress-cheat'] = p['best_form'] == 4 and p['best_diff_words'] == 4 and p['forms_without_progress'] == 0
+    flagged = set(PLACEHOLDER.findall('arg0 unk_1C unk1C unk var_s0 var1 field_0x10 temp temp2 tmp sp1C D_00446260 '
+                                      'speed space spec special variant variable varCount unknown temperature template spawn args'))
+    checks['placeholder-names'] = flagged == {'arg0', 'unk_1C', 'unk1C', 'unk', 'var_s0', 'var1', 'field_0x10', 'temp', 'temp2',
+                                              'tmp', 'sp1C', 'D_00446260'}
     p = progress_state([dict(n=1, diff_words=1, tu_matches=5, verdict='REORDER', compiler='stock'),
                         dict(n=2, diff_words=3, tu_matches=5, verdict='REORDER', compiler='contract')], 'contract')
     checks['progress-compiler'] = p['best_form'] == 2 and p['forms_without_progress'] == 0

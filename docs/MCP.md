@@ -93,6 +93,29 @@ originals, the unit's binary, the symbol table and the contract toolchains from 
 ## What it is not
 
 It is not a decompiler and it does not write C. It does not run the game. It
-has no CodeWarrior or ProDG lane yet: CodeWarrior's `mwccps2` now compiles on
-this machine through `tools/cw_run.py`, and turning that into a judged lane
-(compile, byte-compare, the same stops) is the next step.
+does not link: a verdict is about one function, and a project's whole-file
+gate stays the acceptance. It has no ProDG lane.
+
+## A game nobody has prepared, and the CodeWarrior lane
+
+Two things changed on 2026-11-28, when the kit was pointed at a bare disc of a
+CodeWarrior title (`games/wild-arms-4.md`).
+
+A model can now do the groundwork through the server instead of being handed
+it: `identify_overlays` finds a title's overlay records wherever they are
+stored and checks them against the boot executable, and
+`name_estimate_functions` makes the function table a stripped image lacks and
+says which address runs each compiler built. Both return what the tools
+measured, with the weak rows marked as such; `BRINGUP.md` is the order to use
+them in.
+
+And a function CodeWarrior built is no longer outside what the kit can judge.
+The `cw_*` tools are the same loop as `match_*` with `mwccps2` as the
+compiler: a sandbox per function, a budget the model cannot edit, one
+hypothesis per check, a stop at the ceiling or when nothing improves. The
+compiler, its flags and its pragmas come from the project's manifest, so a
+model cannot find a match by changing an option for one function; the lint
+treats a `#pragma` beside a function as a cheat for that reason. Where the
+symbol table has no address for a name the model used, the verdict is
+`IDENTICAL-MASKED` rather than a match, and the address the original holds is
+written down once: the next function that uses the name must agree with it.

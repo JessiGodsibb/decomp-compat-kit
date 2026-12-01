@@ -3,11 +3,12 @@
 [![Featured by Awesome REA](https://raw.githubusercontent.com/reacher-z/Awesome-REA/477658fa73f6860e86cd1fc526657c2efdc25194/assets/featured-by-awesome-rea-inline.svg)](https://awesomerea.org/resources/decomp-compat-kit/)
 
 Tools and notes for the parts of a PlayStation 2 matching decompilation that
-sit *around* the compiler: finding out what built a binary, naming what the
-SDK already named, deciding which functions are cheap, checking a decomp's C
-against the original bytes with an independently obtained toolchain, and
-running the one-function matching loop in a way that cannot be talked into a
-false match. Everything is Python 3.9+ with the standard library; `rabbitizer`
+sit *around* the compiler: finding out what built a binary, finding the code
+that is not in the boot executable, making a function table for a stripped
+game, naming what the SDK already named, deciding which functions are cheap,
+checking a decomp's C against the original bytes with an independently obtained
+toolchain, and running the one-function matching loop, for SCE ee-gcc and for
+Metrowerks CodeWarrior, in a way that cannot be talked into a false match. Everything is Python 3.9+ with the standard library; `rabbitizer`
 is optional, for named disassembly.
 
 No game binaries, assets or decompiled code are distributed here. You need
@@ -16,8 +17,9 @@ your own copy of the game.
 ## Who this is for
 
 - **Starting a PS2 decomp** and wanting to know, before the first function,
-  which compiler and flags built the game and which functions already have
-  names.
+  which compiler and flags built the game, where its overlays are, where each
+  function begins and ends, and which functions already have names. The steps
+  in order: [`docs/BRINGUP.md`](docs/BRINGUP.md).
 - **Running a PS2 decomp** and wanting an outside check: does the C reproduce
   the bytes under a stock compiler, and when it does not, is the difference a
   known toolchain quirk or a mistake?
@@ -31,6 +33,8 @@ your own copy of the game.
 git clone https://github.com/LinuxJessi/decomp-compat-kit && cd decomp-compat-kit
 tools/fingerprint_elf.py /path/to/SLUS_xxx.xx          # which compiler built this?
 tools/unwrap_image.py   /path/to/SLUS_xxx.xx --describe # not a plain ELF? what is inside
+tools/find_overlays.py  GAME.iso --elf SLUS_xxx.xx      # CodeWarrior overlay records, wherever they are stored
+tools/find_functions.py SLUS_xxx.xx --csv names.csv     # a function table for a stripped image, and who built which part
 tools/triage.py --elf SLUS_xxx.xx --symbols names.csv --summary
 ```
 
@@ -39,6 +43,8 @@ compile with a real ee-gcc, which is a 32-bit Linux binary: on an arm64 Mac
 that means colima, docker and the `binfmt` handler, set up as described in
 [`docs/TOOLS.md`](docs/TOOLS.md#running-an-i386-ee-gcc-on-an-arm64-mac). The
 2.96 compiler itself comes from [decompme/compilers](https://github.com/decompme/compilers).
+The CodeWarrior lane compiles with `mwccps2.exe` through Wine (`cw_run.py`);
+you bring the compiler.
 
 ## The pipeline
 
@@ -47,16 +53,16 @@ the kit has a tool for each. The long reference is [`docs/TOOLS.md`](docs/TOOLS.
 
 | stage | tool | what it answers |
 |---|---|---|
-| **identify** | `fingerprint_elf.py`, `unwrap_image.py` | Which compiler built this image? Is this boot ELF a container? What does an overlay record say? |
-| **name** | `find_symbols.py`, `dump_symbols.py`, `transfer_symbols.py`, `sdk_donor.py`, `symbols_to_splat.py` | Which functions already have names, from an unstripped sibling or from Sony's SDK libraries? |
+| **identify** | `fingerprint_elf.py`, `unwrap_image.py`, `find_overlays.py` | Which compiler built this image, and which generation of it? Is this boot ELF a container? Where are the overlay records, and does the boot ELF's slot table agree with them? |
+| **name** | `find_symbols.py`, `find_functions.py`, `dump_symbols.py`, `transfer_symbols.py`, `sdk_donor.py`, `symbols_to_splat.py` | Where does each function of a stripped image begin and end, and which address runs did which compiler build? Which functions already have names, from an unstripped sibling or from Sony's SDK libraries? |
 | **triage** | `triage.py` | How hard is each function, what does it call, was its TU built `-G0` or `-G8`? |
 | **probe** | `probe_toolchain.py` | What does the `cc1` + `ee-as` pair I hold do on the behaviours known to differ from retail? |
 | **verify** | `verify_decomp.py` | Does this decomp's C reproduce the bytes under a stock compiler, function by function, and what class is each miss? |
 | **match** | `match_kit.py` | One function at a time: evidence card, named disassembly, a verdict per attempt, no-progress stop, anti-cheat lint |
-| **compile** | `cw_run.py` | Run CodeWarrior for PS2's `mwccps2` on this machine, natively through Wine or in a container |
+| **CodeWarrior** | `cw_run.py`, `cw_verify.py` | Run CodeWarrior for PS2's `mwccps2` on this machine; judge its functions against the original (relocations resolved, addresses harvested, the same stop rules as the ee-gcc loop); sweep releases and flags for a title's compile contract |
 | **ledger** | `ledger.py` | Which functions are byte-identical with every relocation applied, re-proved on demand (a target's `matched.tsv`) |
 | **port** | `port_check.py`, `harvest_relocs.py` | Does game A's decomp C reproduce game B's bytes, and where did B's linker put every symbol it names? |
-| **agents** | `install_agents.py` | Install Claude Code agents (orchestrator, tiered matchers, reviewer, integrators, verifier) that run the match loop; a Xenosaga set is picked automatically for a Xenosaga project |
+| **agents** | `install_agents.py` | Install Claude Code agents (orchestrator, scout, tiered matchers, CodeWarrior matcher, reviewer, integrators, verifier) that run the bring-up and the match loop; a Xenosaga set is picked automatically for a Xenosaga project |
 
 Measured results for each tool are in `docs/TOOLS.md`; the shape of a good
 result is the Xenosaga I case study there: 817 of 857 functions identical
@@ -78,10 +84,12 @@ was measured, which tools apply, what is open.
 | [Metal Gear Solid 3](docs/games/metal-gear-solid-3.md) (2004) | SCE ee-gcc 3.x | lead; zlib-stub boot ELF unwrapped byte-exact |
 | [Silent Hill 2](docs/games/silent-hill-2.md) (2001) | Metrowerks CodeWarrior for PS2 | identified; 54 overlay records read; compiler runs, no judged lane yet |
 | [Yakuza](docs/games/yakuza.md) (2006) | Metrowerks CodeWarrior for PS2 | identified; whole game is one overlay record behind a loader |
+| [Wild Arms 4](docs/games/wild-arms-4.md) (2005) | Metrowerks CodeWarrior for PS2, R3.04 generation | fourteen functions proven under `mwccps2`; 284 overlay ids mapped; brought up from a bare disc with this kit |
 
-The measured table across all seven is [`docs/CORPUS.md`](docs/CORPUS.md). Two
+The measured table across all eight is [`docs/CORPUS.md`](docs/CORPUS.md). Three
 rules it forced: vendor strings before the register census (CodeWarrior saves
-like ProDG), and the compiler is a per-studio choice, not a per-region one.
+like ProDG), the compiler is a per-studio choice, not a per-region one, and
+where the ee-gcc minority of a title lies matters more than how large it is.
 
 ## The MCP server
 
@@ -93,13 +101,15 @@ function is done when the bytes are identical, not when it looks right.
 
 Through the server a model can read evidence (`identify_*`, `name_*`,
 `triage_*`, a 2 KB evidence card, named disassembly), write C into a sandbox,
-and ask for a verdict. It cannot compile with its own flags, see game bytes,
+and ask for a verdict, on the ee-gcc lane (`match_*`) or the CodeWarrior lane
+(`cw_*`). It cannot compile with its own flags, see game bytes,
 edit the budget, declare a match, or continue after a stop. Every tool shells
 out to the scripts in `tools/`, so a verdict reached through the server is the
 verdict the command line gives: compiled bytes compared with the original,
 cheats reported as `CHEAT`, unverifiable functions refused before any work,
 and a compiler-family check that declines to open a CodeWarrior function in an
-ee-gcc lane. The whole-unit verify and the toolchain probe run as background
+ee-gcc lane (by its frame, and by the address run it lies in when the frame
+names no compiler). The whole-unit verify and the toolchain probe run as background
 jobs. Why that helps, in plain language: [`docs/MCP.md`](docs/MCP.md). Install
 and the run log: [`mcp/README.md`](mcp/README.md).
 
@@ -108,7 +118,8 @@ and the run log: [`mcp/README.md`](mcp/README.md).
 `agents/` holds Claude Code agent definitions that run the match loop as a team:
 an orchestrator, four matchers tiered by triage class (Haiku, Sonnet, Opus, Fable;
 form ceilings 4, 15, 40, 40), a reviewer, two integrators, a stock verifier, an
-evidence enricher and an IOP matcher. A matcher works one function in one sandbox
+evidence enricher, an IOP matcher, a CodeWarrior matcher (`cw_verify.py` loop) and
+a scout that brings up a game nobody has prepared (`docs/BRINGUP.md`). A matcher works one function in one sandbox
 through the `ps2decomp` MCP tools or `match_kit.py`; candidates are reviewed by
 another model family and landed one at a time under the upstream project's own
 whole-file gate. There are two sets with the same roles: a generic one and a
@@ -131,13 +142,15 @@ a hand-written or locally edited agent. Roles, models and editing:
 
 | | |
 |---|---|
+| [`docs/BRINGUP.md`](docs/BRINGUP.md) | a new, stripped game from disc image to first matched function: the steps, the tool for each, the pitfalls, with Wild Arms 4 as the worked example |
 | [`docs/TOOLS.md`](docs/TOOLS.md) | every tool, its options, what it measured, and the arm64-Mac setup for the i386 compiler |
 | [`docs/games/`](docs/games/README.md) | one page per game |
-| [`docs/CORPUS.md`](docs/CORPUS.md) | the six-game fingerprint table and how to reproduce a row |
+| [`docs/CORPUS.md`](docs/CORPUS.md) | the eight-game fingerprint table and how to reproduce a row |
 | [`docs/MCP.md`](docs/MCP.md) | what the MCP server does and why it helps |
 | [`agents/README.md`](agents/README.md) | the Claude Code agents: roles, models, the generic and Xenosaga sets, detection, install, editing |
 | [`docs/MATCHING-PLAYBOOK.md`](docs/MATCHING-PLAYBOOK.md) | the loop discipline, the evidence card, forty-odd GCC 2.96 codegen idioms each tied to the function that proved it |
 | [`docs/TOOLCHAIN-DIFFERENCES.md`](docs/TOOLCHAIN-DIFFERENCES.md) | the catalogue of compiler and assembler behaviours between the archived ee-gcc 2.96 and the retail builds, how each shows up in a diff, and the probe results, including Sony's own 2000 toolchain |
+| [`docs/CODEWARRIOR-PLAYBOOK.md`](docs/CODEWARRIOR-PLAYBOOK.md) | the CodeWarrior loop, how to read a title's compile contract from its bytes, and the `mwccps2` idioms proved so far, each tied to the function that proved it |
 | [`docs/CODEWARRIOR.md`](docs/CODEWARRIOR.md) | the Metrowerks side: the overlay record, linker symbols and command files, the startup code, the compiler's vocabulary, read from the CodeWarrior for PlayStation discs and confirmed against CodeWarrior for PS2 |
 | [`docs/SDK-ARCHIVE.md`](docs/SDK-ARCHIVE.md) | the 2000-2002 toolchain archive: Sony's Tool Chain 2.0 (probed; reproduces Sony's own library byte for byte), SDK 1.0/2.0 libraries as symbol donors, CodeWarrior for PS2 R3.0-3.04 running, ProDG 2.0 |
 | [`docs/HISTORY.md`](docs/HISTORY.md) | how the kit came to be and why an outside check matters |

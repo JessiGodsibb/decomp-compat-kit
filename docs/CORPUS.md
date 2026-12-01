@@ -1,4 +1,4 @@
-# Corpus: what built seven PS2 games, as measured
+# Corpus: what built eight PS2 games, as measured
 
 One page per game, with the tools that apply and what is open, is under
 [`games/`](games/README.md); this file is the measured table and the rules it
@@ -52,9 +52,24 @@ Two corrections this corpus forced on the earlier heuristics:
   SCE's GCC; Sega's Yakuza team used CodeWarrior. "Japanese = ee-gcc" holds as a
   majority, not a rule.
 
+- **How a CodeWarrior frame keeps `$ra` dates the compiler.** R3.0 moved the
+  return address from `sq`/`lq` to `sd`/`ld`: Silent Hill 2 (2001) saves it
+  with `sq` in 2,099 of 2,099 `sq`-saving frames, Wild Arms 4 (2005) with `sd`
+  in 1,708 of 1,709. The census counts it (`ra in sq-saving frames`).
+- **`nop;nop` before `div.s` has a CodeWarrior counter-example.** Wild Arms
+  4's 64 battle-demo overlays have `sq` prologues and 252 of 315 `div.s` padded;
+  the main program's CodeWarrior code has none. Unexplained (not reproduced by
+  R3.04 at `-O0`, `-O2` or `-O4`); the rule stays a rule about the main body of
+  a title.
+- **Banner names are padded to eight characters.** `PsIIlibmc   3000` was
+  missed by a pattern that allowed one space; a title's banner list was
+  reading four of ten.
+
 A minority save style is present in every binary (the Sony SDK static
 libraries are ee-gcc objects whatever built the game), so the dominant style
-decides and the minority is reported, not explained away.
+decides and the minority is reported, not explained away. Where the minority
+*is* matters more than how large it is: `find_functions.py` prints the address
+runs of each style.
 
 ## The table
 
@@ -70,6 +85,7 @@ decides and the minority is reported, not explained away.
 | Final Fantasy X | SLUS_203.12 | 2001 | Square | plain ELF, `.vutext` in the ELF | **SCE ee-gcc 2.9x, 1999 build** (`2.9-991111`-style `sd` at 16-byte stride; medium, new hypothesis) | sd/16 5,339 vs sd/8 28; float immediates 1,473; banners libcdvd 2.3.4.0, libgraph 2.3.0.0, libkernl 2.3.4.0; stamps Jun 2, Oct 25, Oct 30, Nov 2 2001; 40 source names (`tklib.c`, `rcBBox.c`, …) | yes | sd 5,375 of 5,421 / sw 42, sq 4 |
 | Metal Gear Solid 3 | SLUS_209.15 | 2004 | Kojima Productions | **zlib-stub ELF** (PT_LOAD 0x800000) → 1,069,700-byte headerless image with a Konami header (word 0 = 2004-10-29 11:43:09 UTC) | **SCE ee-gcc 3.x** (low: the float idiom and unpadded `sqrt.s`, no independently identified 3.x binary to compare; earlier notes said "2.9x-consistent" from the stride alone) | sd/8 1,035, sd/16 295; float constants from `.rodata` 2,649 vs 5 immediates; banners libcdvd/libgraph/libkernl 3.0.0.0, libpad2 3.0.2.0 | yes | sd 1,330 of 1,361 / sw 26, sq 5 |
 | Silent Hill 2 | SLUS_202.28 | 2001 | Konami KCET (Team Silent) | plain ELF; 54 `MWo3` stage overlays at 0x1f0bc00 (`GX/*.BIN`, e.g. `gx_aee`: text 0xcc0, data 0xa80, bss 0xe00) | **Metrowerks CodeWarrior** MW MIPS C 2.4.1.01 (high) | `.comment` = `MW MIPS C Compiler (2.4.1.01)` / `PlayStation2`; sq(sp) 8,831 vs sd(sp) 2,639; banners libcdvd 2.2.4.0, libgraph 2.2.0.0, libkernl 2.2.4.0 | yes | sq 2,100 of 2,514 (sq/16) / sd 393 (mostly sd/16), sw 21 |
+| Wild Arms 4 | SLUS_212.92 | 2005 | Media.Vision | plain ELF (empty `.symtab`, 285 empty PT_LOAD overlay slots) + 278 distinct `MWo3` records packed in four data files at `0x6e0000`, `0x1ad0000`, `0x1af0000`, `0x1fa0000` | **Metrowerks CodeWarrior** MW MIPS C 2.4.1.01 (high; proven for fourteen functions under `mwccps2` 3.0 build 22, `-O4,p -fl divbyzerocheck`; the exact build is open) | `.comment`; sq 1,295 of 2,146; `$ra` with `sd` in 1,708 of 1,709 `sq` frames; div.s 62 of 970 padded; functions on 16-byte boundaries, loop heads on 8; ten banners 3.0.0.0 (libcdvd, libdbc, libdma, libgraph, libipu, libkernl, libmc, libpad2, libscf, libvu0) | yes | sq 1,295 of 2,146 / sd 805 (sd/8 475, sd/16 324), sw 46 |
 | Yakuza | SLUS_213.48 | 2006 | Sega (Amusement Vision) | tiny loader ELF + the whole game as an **`MWo3` overlay** `MAIN.BIN` at 0x100000 (text 0x2e0d20, data 0x147420, bss 0x9b500) | **Metrowerks CodeWarrior** MW MIPS C 2.4.1.01 (high; the loader carries the `.comment`, MAIN.BIN is the MWo3 container) | loader `.comment` = `MW MIPS C Compiler (2.4.1.01)`; MAIN.BIN sq/16 3,639; 131 source names (`Map.cpp`, `YAct.cpp`, `Media.cpp`); stamps Feb 28 2005 and Aug 2 2005; loader banners libcdvd/libgraph/libkernl 3.0.0.0, libpad2 3.0.0.0 | yes | MAIN.BIN: sq 3,640 of 5,523 / sd 1,844 (sd/8 1,771), sw 39 |
 
 Confidence is the tool's own grading of its evidence, not a statement about
@@ -98,6 +114,13 @@ which no fingerprint can replace.
 - **The Yakuza loader itself is `sd`/16-dominant** with a CodeWarrior
   `.comment`: Metrowerks emits `sd` for small frames too. Another reason the
   census is corroboration only.
+
+- **Wild Arms 4 is the first CodeWarrior row with compiled proof**, and the
+  first whose overlays are not files: the records sit in data files at fixed
+  slot strides, and the boot ELF's program headers index them by overlay id
+  (`find_overlays.py`). Its ee-gcc minority is 21 % of the text in six address
+  runs: Sony's SDK at a 16-byte `sd` stride, libc, libm and one unnamed
+  library at 8.
 
 ## Reproducing a row
 
