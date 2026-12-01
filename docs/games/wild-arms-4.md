@@ -191,3 +191,91 @@ server and the agents (`../TOOLS.md`, "The CodeWarrior lane").
 - A link gate. Tier A per function is where this lane stops; nothing here is
   "done" in the sense of a whole-file hash.
 - The padded `div.s` of the battle-demo overlays.
+
+## Data the file kit found (2026-11-30)
+
+The file-extraction kit (`WildArms4PythonExtractor`, `docs/FORMATS.md`) split the
+containers using tables it found in the boot ELF. Cross-checked against the code with
+`tools/find_data_tables.py` and rabbitizer; VA = file offset + 0xFDC00. Proposed names
+and evidence: `decomp/symbols/proposed-from-filekit.csv` (not merged yet).
+
+**The file table.** `sFileTable` at `0x2a6ab0` (file `0x1a8eb0`): 84 rows of
+`{s16 dir, s16 ext, u16 flag, char *name}` (12 bytes) ended by `dir == -1` at
+`0x2a6ea0`: 25 containers then 59 movies. `dir` indexes `sFileDirNames` (`0x2a6a10`:
+`/sys/ /stg/ /btl/ /bgm/ /stg1/ /btl1/ /bgm1/ /pss/ /pss1/`), `ext` indexes
+`sFileExtNames` (`0x2a6a70`: `;1 .exe .bin .dat .pss .ovr`). `FileSysInit` (`0x144440`)
+walks it and, for every row whose flag is set, builds the path and stores the file
+size (`func_00128F78`: open, lseek to end, close) in `gFileRecords[i]` (`0x534460`,
+16 bytes each, `+4` size, `+8` row). `FileMakePath` (`0x144320`) builds
+`<prefix><dir><name><ext>`, the prefix `""` or `"af4.cd"` by bit `0x40` of the byte at
+`0x446004` (disc against the development tree). Four `$gp` words point into the
+records: `0x4461d8` → [0] sys, `0x4461d4` → [1] (the /stg/ group, the existing
+`gCurrentFile`), `0x4461d0` → [16] (the /btl/ group), `0x4461cc` → [24] wa4bgm,
+`0x4461c8` → [25] first movie. Loaders name a container as group base + 0x10 × k.
+
+**The read queue.** `FileQueueRead(record, byteOffset, byteSize, dest)` (`0x144550`)
+fills one of 64 requests of 0x44 bytes at `0x5268d0` (ring index `0x4461b0`), with the
+path in the request; the per-container loaders inline the same fill.
+
+**The sector tables and their loaders.** Every table is read in one pattern:
+`lui`/`addiu` of `t` and of `t + 4`, `(t[i+1] - t[i]) << 11` bytes at `t[i] << 11`.
+
+| VA | file | entries | container | loader(s) |
+|---|---|---:|---|---|
+| `0x2c0510` | `0x1c2910` | 6,646 | VOICE | `0x144c70`, `0x144da0` (pool variant), `0x201b90` |
+| `0x2c6ce8` | `0x1c90e8` | 373 | KARVOICE | `0x144ef0`, `0x145030` |
+| `0x2c72bc` | `0x1c96bc` | 151 | STGSE | `0x1448b0` |
+| `0x2c7518` | `0x1c9918` | 271 | BTLSE | `0x144610` |
+| `0x2c7954` | `0x1c9d54` | 984 | STGMAP | `0x15d930`, `0x15d9c0` (size only; `sFileSectors` already) |
+| `0x2c88b4` | `0x1cacb4` | 46 | STGEVTD | `0x15d770` (with the STGEVTP overlay slot, id << 17) |
+| `0x2c896c` | `0x1cad6c` | 848 | **STGBAB** | `0x144ae0` |
+| `0x2e5cc0` | `0x1e80c0` | 92 | BTLCHR | `0x19fb80` (entry 0), `0x1a1420` |
+| `0x2e5e30` | `0x1e8230` | 1,261 | BTLMON | `0x1a2ac0` |
+| `0x2e71e4` | `0x1e95e4` | 195 | BTLODT | `0x1a35b0` (with the BTLOVR slot → `0x1ad0000`) |
+| `0x2e74f0` | `0x1e98f0` | 65 | BTLDMED | `0x19fd10` (with the BTLDMEP slot → `0x1af0000`) |
+
+The record a loader passes confirms each pairing (STGBAB's loader passes record 10,
+`stgbab`). The STGBAB table is new: the file kit keeps STGBAB whole for want of one.
+Overlay containers (STGEVTP, BTLOVR, BTLDMEP) have no table: their loaders compute
+`id << 17` or `id << 16`, the fixed slot strides `find_overlays.py` measured.
+
+**The music index.** `sBgmBank` at `0x440b10` (file `0x342f10`), an `RXWS` bank with
+no BODY (99 songs, `m03`..`m84`). Its only reference is `0x13fa40`, which initialises
+the RX sound middleware, registers the bank (`func_001356D8(0, &sBgmBank)` →
+`0x4461c4`) and opens `/bgm/wa4bgm.dat` (or `af4.cd/bgm/af4bgm.dat`) as its stream.
+
+**Where FORMATS.md and the code disagree.** FORMATS.md gives the table as
+`{name, area word, flag}` at "memory 0x2a6ea0 (file 0x1a8ea0)". File `0x1a8ea0` is VA
+`0x2a6aa0`; VA `0x2a6ea0` is the terminator and the start of the name strings. The rows
+start at `0x2a6ab0` and the name is the *last* field, so each "area word" in the kit's
+reading belongs to the next name: sys `0x00020000` (/sys/, .bin), fldchr..status
+`0x00020001` (/stg/), exfile..btldmed and voice `0x00020002` (/btl/), wa4bgm
+`0x00030003` (/bgm/, .dat), movies `0x00040007` (/pss/, .pss): the low half is the
+directory, the high half the extension, both matching the disc. The flag means "find
+this file at start-up": zero for sys, batch, stgobj, stgout, btlkar, grdvoice, exfile
+and wa4bgm; fldvoice is flagged although it is not on the disc.
+
+### What the kit learns from a file-extraction pass
+
+- **A file kit's tables are the decomp's best data anchors.** A container index is
+  read by its loader and nothing else, so naming the table names the loader; here 11
+  tables gave the 16 functions that read them, the queue and the file records in an afternoon, with
+  evidence a reviewer can check (the record each loader passes).
+- **Find them by bytes, confirm them by code.** A run of non-decreasing u32 words that
+  starts at 0 and ends at the container's sector count (or one less) is a sector
+  table; 11 of the 41 such runs in this ELF fit a disc file, and all 11 are formed by
+  `lui`/`addiu` pairs of `t` and `t + 4`. Size matching found one table (STGBAB) the
+  file kit had missed.
+- **Embedded banks are data too**: a sound-bank magic in `.data` (`RXWS` here) marks
+  a header the sound init passes by address.
+- **Convert offsets once, in one place**: the file kit's notes mix file offsets and
+  VAs by 0x400 in one sentence. Write both, and state the segment formula.
+- `tools/find_data_tables.py` does the byte half: monotonic runs in the loaded
+  segments, matched against an ISO's or a directory's file sizes, the code that forms
+  each run's address (`--xref`), and four-character tags (`--magic RXWS`). On this ELF
+  (0.3 s) it lists the 11 tables above with their loaders and both `RXWS` hits.
+
+```sh
+tools/find_data_tables.py SLUS_212.92 --sizes "Wild Arms 4 (USA).iso" --xref \
+    --text 0x100000:0x2a20a8 --magic RXWS --matched
+```

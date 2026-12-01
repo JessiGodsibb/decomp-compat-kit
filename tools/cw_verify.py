@@ -211,10 +211,11 @@ class Table:
     def name_at(self, va: int):
         return self.by_va.get(va, (None, 0))[0]
 
-    def containing(self, va: int, reach: int = 0x1000):
+    def containing(self, va: int, reach: int = 0x1000, unsized_reach: int = 0x40):
         """'name+0xOFF' for an unnamed address inside (or just above) a named data object:
         a sized object when VA falls inside it; for an address-file name (no size) the
-        nearest one below within REACH, marked with '?' (the object's extent is unknown).
+        nearest one below within UNSIZED_REACH, marked with '?' (the object's extent is
+        unknown; wave-4 workers found guesses 0x100+ above a name were separate objects).
         Functions (names spelling a code address, or sized rows below 0x400000 that are
         code) are not data and never contain anything here."""
         import bisect
@@ -231,7 +232,7 @@ class Table:
                 if size and base + size > va:
                     return f"{name}+{va - base:#x}"
                 if not size:
-                    return f"{name}+{va - base:#x}?"
+                    return f"{name}+{va - base:#x}?" if va - base <= unsized_reach else None
             if base != va and size and base + size <= va and name and not AUTO_NAME.match(name):
                 return None                       # past the end of a sized object: not inside anything named
             k -= 1
@@ -929,7 +930,9 @@ def progress_state(forms: list) -> dict:
     best_form = best_diff = None
     without = 0
     for f in forms:
-        if f.get("verdict") in ("CHEAT", "NOT_COMPILED") and f.get("diff_words") is None:
+        if f.get("verdict") == "NOT_COMPILED":
+            continue        # a typo is not a failed hypothesis: it spends budget, not the no-progress window
+        if f.get("verdict") == "CHEAT" and f.get("diff_words") is None:
             without += 1
             continue
         if f.get("verdict") == "CHEAT":
@@ -1252,7 +1255,7 @@ def card(orig: Original, table: Table, gp, name: str, va: int, size: int, contra
         for a, kinds in list(absd.items())[:6]:
             nm = table.name_at(a)
             inside = None if nm else table.containing(a)
-            others = "" if nm or inside else (", ".join(f"{n} in {f}" for n, f in proposed_names(a, name)[:3]) or "none yet")
+            others = "" if nm else (", ".join(f"{n} in {f}" for n, f in proposed_names(a, name)[:3]) or "none yet")
             label = nm or (f"{a:#x} = {inside}" if inside else f"{a:#x} unnamed")
             lines.append(f"  {label} [{'/'.join(sorted(kinds))}]{abs_xref(orig, table, a)}"
                          + (f"; proposed in other sandboxes: {others}" if others else "")
@@ -1384,7 +1387,7 @@ def cmd_form(args) -> int:
     stop_after = int(budget.get("no_progress_stop") or NO_PROGRESS_DEFAULT)
     p = progress_state(budget["forms"])
     if p["forms_without_progress"] >= stop_after:
-        print(f"NO PROGRESS ({p['forms_without_progress']} forms): stop and report the best form (form {p['best_form']}, diff_words={p['best_diff_words']})")
+        print(f"NO PROGRESS ({p['forms_without_progress']} forms): stop and report the best form (form {p['best_form']}, diff_words={p['best_diff_words']}; `best --form {p['best_form']}` restores it, plain `best` takes the latest tied form)")
         return 2
     src0 = sandbox / budget["source"]
     if src0.is_file() and src0.read_text().startswith(f"/* {budget['function']}: ") and "Write the function here" in src0.read_text() \
@@ -1416,7 +1419,7 @@ def cmd_form(args) -> int:
         return 0
     p = progress_state(budget["forms"])
     if p["forms_without_progress"] >= stop_after:
-        print(f"NO PROGRESS ({p['forms_without_progress']} forms): stop and report the best form (form {p['best_form']}, diff_words={p['best_diff_words']})")
+        print(f"NO PROGRESS ({p['forms_without_progress']} forms): stop and report the best form (form {p['best_form']}, diff_words={p['best_diff_words']}; `best --form {p['best_form']}` restores it, plain `best` takes the latest tied form)")
         return 2
     return 0
 
