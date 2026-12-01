@@ -538,8 +538,16 @@ tools/cw_verify.py form    SANDBOX "one changed hypothesis"
 tools/cw_verify.py verdict SANDBOX [--line] ; tools/cw_verify.py best SANDBOX [--form N]
 tools/cw_verify.py disasm  func_00144400 --target decomp-target.json
 tools/cw_verify.py data    0x4e5b88 --span 0x20 --target decomp-target.json
+tools/cw_verify.py segments [--unit main] [--domain D] [--min-left N] [--write-tus] [SEG]
 tools/cw_verify.py self-test
 ```
+
+`segments` reads the manifest's `segment_map` (default `config/segment-map.json`),
+`ledger` and `triage` keys. Without an id it prints coverage per in-scope segment
+(matched/total functions and bytes); with one (`seg053`) it prints the segment's
+evidence, which files hold its matched functions, and its unmatched functions easiest
+first: the work list for a worker that owns the segment. `--write-tus` writes the
+listed segments into the manifest's `tus`.
 
 The judge for functions `mwccps2` built. `check` compiles each file through
 `cw_run.py`, reads the object (one `.text` section per function, REL

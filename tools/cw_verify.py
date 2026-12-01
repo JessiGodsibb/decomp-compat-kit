@@ -1525,6 +1525,92 @@ def cmd_data(args) -> int:
     return 0
 
 
+def cmd_segments(args) -> int:
+    """Coverage per segment of a segment map (decomp-target `segment_map`, default
+    config/segment-map.json beside the manifest) against the ledger, and the unmatched
+    functions of one segment ranked easiest first (from a triage json)."""
+    tpath = Path(args.target or os.environ.get("DECOMP_TARGET") or "").expanduser()
+    if not tpath.is_file():
+        print("segments needs a decomp-target manifest (--target or DECOMP_TARGET)", file=sys.stderr)
+        return 2
+    target, root = json.loads(tpath.read_text()), tpath.parent
+    rel = lambda q: (lambda r: r if r.is_absolute() else root / r)(Path(os.path.expandvars(str(q))).expanduser())
+    smap = rel(target.get("segment_map", "config/segment-map.json"))
+    segs = json.loads(smap.read_text())["segments"]
+    funcs = []
+    for r in csv.DictReader(rel(target["symbols"]).read_text().splitlines()):
+        if r.get("type") == "FUNC" and r["va"]:
+            funcs.append((int(r["va"], 16), r["name"], int(r["size"] or 0)))
+    funcs.sort()
+    matched = {}
+    lp = rel(target.get("ledger", "matched.tsv"))
+    if lp.is_file():
+        for line in lp.read_text().splitlines():
+            if line and not line.startswith("#"):
+                q = line.split("\t")
+                matched[int(q[1], 16)] = q[4]
+    tri = {}
+    tp = args.triage or target.get("triage")
+    if tp and rel(tp).is_file():
+        for f in json.loads(rel(tp).read_text()).get("functions", []):
+            tri[int(f["va"], 16)] = f
+    order = dict(trivial=0, easy=1, medium=2, hard=3, cop2=4, huge=5)
+    import bisect
+    vas = [f[0] for f in funcs]
+    rows = []
+    for sg in segs:
+        if args.unit and sg["unit"] != args.unit:
+            continue
+        if args.domain and sg.get("domain") != args.domain:
+            continue
+        if not args.all and not sg.get("in_scope"):
+            continue
+        lo, hi = int(sg["start"], 16), int(sg["end"], 16)
+        mine = funcs[bisect.bisect_left(vas, lo):bisect.bisect_left(vas, hi)] if sg["unit"] == "main" else []
+        done = [f for f in mine if f[0] in matched]
+        rows.append((sg, mine, done))
+    if args.id:
+        hit = [r for r in rows if r[0]["id"] in (args.id, f"main/{args.id}")]
+        if not hit:
+            print(f"no in-scope segment {args.id} (use --all for donor/asm segments)", file=sys.stderr)
+            return 2
+        sg, mine, done = hit[0]
+        print(f"{sg['id']}  {sg.get('domain', '?')}  {sg['name']}  {sg['start']}-{sg['end']}  lane {sg.get('lane')}  "
+              f"boundary {sg.get('boundary_confidence')}  matched {len(done)}/{len(mine)}")
+        print(f"  name: {sg.get('name_basis', '')}")
+        print(f"  boundary: {sg.get('boundary_basis', '')}")
+        srcs = sorted({matched[f[0]] for f in done})
+        if srcs:
+            print(f"  matched functions live in: {', '.join(srcs)}")
+        left = [f for f in mine if f[0] not in matched]
+        left.sort(key=lambda f: (order.get((tri.get(f[0]) or {}).get("cls"), 9), (tri.get(f[0]) or {}).get("score", 0), f[0]))
+        for va, name, size in left[: args.limit]:
+            t = tri.get(va) or {}
+            print(f"  {name}  {size:5d}  {t.get('cls', '?'):8} branches {t.get('branch_count', '?'):>3}  calls {t.get('jal_count', '?'):>3}"
+                  + ("  hand-asm?" if "hand_asm" in (t.get("flags") or []) else ""))
+        if len(left) > args.limit:
+            print(f"  ... {len(left) - args.limit} more (--limit)")
+        return 0
+    tot_f = tot_d = tot_b = tot_db = 0
+    print(f"{'segment':22} {'domain':12} {'conf':6} {'matched':>9} {'bytes':>15}  name")
+    for sg, mine, done in rows:
+        b, db = sum(f[2] for f in mine), sum(f[2] for f in done)
+        tot_f, tot_d, tot_b, tot_db = tot_f + len(mine), tot_d + len(done), tot_b + b, tot_db + db
+        if args.min_left is not None and len(mine) - len(done) < args.min_left:
+            continue
+        n = len(mine) if mine else sg.get("function_count", 0)
+        print(f"{sg['id']:22} {str(sg.get('domain', '')):12} {str(sg.get('boundary_confidence', '')):6} "
+              f"{len(done):4d}/{n:<4d} {db:7d}/{b:<7d}  {sg['name']}")
+    print(f"total: {tot_d}/{tot_f} functions, {tot_db}/{tot_b} bytes ({100 * tot_db / max(tot_b, 1):.1f}%) in {len(rows)} segments")
+    if args.write_tus:
+        target["tus"] = [dict(id=sg["id"], unit=sg["unit"], start=sg["start"], end=sg["end"], lane=sg.get("lane"),
+                              path=f"src/{sg['unit']}/{sg['id'].split('/')[-1]}_{re.sub(r'[^A-Za-z0-9]+', '_', sg['name']).strip('_')}.c")
+                         for sg, _m, _d in rows]
+        tpath.write_text(json.dumps(target, indent=1) + "\n")
+        print(f"wrote {len(target['tus'])} tus into {tpath}")
+    return 0
+
+
 def cmd_disasm(args) -> int:
     try:
         orig, table, gp, _c = setup(args)
@@ -1785,6 +1871,16 @@ def main(argv=None) -> int:
     dd.add_argument("--span", type=lambda v: int(v, 0), default=0x40, help="bytes either side (default 0x40)")
     dd.add_argument("--funcs", type=int, default=4, help="functions listed per address")
     dd.add_argument("addr")
+    sg = sub.add_parser("segments", help="coverage per segment; with an id, that segment's unmatched functions easiest first")
+    sg.add_argument("--target")
+    sg.add_argument("--unit")
+    sg.add_argument("--domain")
+    sg.add_argument("--all", action="store_true", help="include out-of-scope (donor, asm) segments")
+    sg.add_argument("--triage", help="triage json (default: the manifest's `triage`)")
+    sg.add_argument("--limit", type=int, default=40)
+    sg.add_argument("--min-left", type=int, help="list only segments with at least this many unmatched functions")
+    sg.add_argument("--write-tus", action="store_true", help="write the listed segments into the manifest's tus")
+    sg.add_argument("id", nargs="?")
     sub.add_parser("self-test")
     # `--flags -O4,p`: argparse reads a value that starts with a dash and holds no space as an
     # option; join it to its option so compiler flags can be written the natural way
@@ -1803,7 +1899,7 @@ def main(argv=None) -> int:
     if a.cmd is None:
         ap.print_help()
         return 2
-    return dict(check=cmd_check, sweep=cmd_sweep, init=cmd_init, form=cmd_form, verdict=cmd_verdict, best=cmd_best, disasm=cmd_disasm, data=cmd_data)[a.cmd](a)
+    return dict(check=cmd_check, sweep=cmd_sweep, init=cmd_init, form=cmd_form, verdict=cmd_verdict, best=cmd_best, disasm=cmd_disasm, data=cmd_data, segments=cmd_segments)[a.cmd](a)
 
 
 if __name__ == "__main__":
