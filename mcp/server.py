@@ -34,12 +34,16 @@ doctor also reports the configured original's compiler family (fingerprint_elf.p
 with ee-gcc only, so on a Metrowerks CodeWarrior or SN ProDG original match_init refuses functions
 with sq-saving prologues up front and every verify carries a warning (docs/CODEWARRIOR.md).
 
-Tools, by pipeline stage: doctor | identify_fingerprint, identify_unwrap |
+Tools, by pipeline stage: doctor | identify_fingerprint, identify_unwrap, identify_overlays,
+identify_data_tables | name_estimate_functions | target_segments |
 name_lookup, name_transfer_symbols | triage_function, triage_unit |
 probe_toolchain_start | verify_tu, verify_unit_start | job_status |
 match_init, match_card, match_disasm, match_source, match_write_function,
-match_edit, match_check, match_verdict, match_best, match_patch, match_list.
-Resources: kit://docs/{playbook|toolchain-differences|corpus|codewarrior|sdk-archive|tools|mcp|history|games|readme},
+match_edit, match_check, match_verdict, match_best, match_patch, match_list |
+cw_init, cw_disasm, cw_write, cw_check, cw_verdict, cw_best, cw_data,
+cw_verify_file, cw_sweep_start.
+Resources: kit://docs/{playbook|toolchain-differences|corpus|codewarrior|sdk-archive|tools|mcp|history|games|readme|bringup|cw-playbook},
+kit://docs/games/{game} (one title's page; unknown names list the pages),
 kit://sandbox/{function}/card, kit://sandbox/{function}/budget.
 Prompt: match_one_function.
 
@@ -138,7 +142,13 @@ server = MCPServer(
         "CodeWarrior-built functions. Those go through the CodeWarrior lane, the same loop with mwccps2: "
         "cw_init -> cw_disasm -> cw_write -> cw_check (one hypothesis per call) -> cw_verdict; "
         "kit://docs/codewarrior and kit://docs/cw-playbook. A new, stripped game starts with "
-        "identify_fingerprint, identify_overlays and name_estimate_functions (kit://docs/bringup)."),
+        "identify_fingerprint, identify_overlays and name_estimate_functions (kit://docs/bringup); "
+        "identify_data_tables finds the container indexes compiled into the executable, whose readers are the "
+        "file layer's loaders. What is known per title is kit://docs/games/<game>. When the target has a segment map, give each "
+        "worker one segment (target_segments with the segment id is its work list), integrate names after every "
+        "wave, treat a masked match as a lead until the names have addresses, and report a function whose code "
+        "reads like another compiler than its segment's as a boundary finding (kit://docs/bringup, "
+        "kit://docs/cw-playbook 'Running waves')."),
 )
 
 
@@ -572,6 +582,51 @@ def identify_overlays(path: str, elf: str | None = None, carve_dir: str | None =
     rows = rep.pop("rows", [])
     rep["sample"] = [{k: v for k, v in x.items() if k != "sha256"} for x in rows[:12]]
     return dict(report=rep, text=r["stdout"], rc=r["rc"])
+
+
+@server.tool(annotations=READ_ONLY, description="Find the container indexes compiled into a boot ELF: runs of "
+             "non-decreasing u32 words starting at 0, matched against the file sizes of an ISO 9660 image or a "
+             "directory (sizes), with the code that forms each table's address (xref; text is LO:HI of the code "
+             "range) and every aligned four-character tag given in magic (the magic of a data format embedded in the executable, such as a sound bank header). A "
+             "matched table's referencing functions are that container's loaders. Returns matched runs; unmatched "
+             "ones only as a count unless include_unmatched.")
+def identify_data_tables(elf: str, sizes: str | None = None, xref: bool = True, text: str | None = None,
+                         magic: list[str] | None = None, min_entries: int = 16,
+                         include_unmatched: bool = False) -> dict[str, Any]:
+    fd, tmp = tempfile.mkstemp(prefix="ps2mcp-tables-", suffix=".json")
+    os.close(fd)
+    try:
+        args = [elf, "--json", tmp, "--min", str(min_entries)] + (["--sizes", sizes] if sizes else []) \
+            + (["--xref"] if xref else []) + (["--text", text] if text else [])
+        for m in magic or []:
+            args += ["--magic", m]
+        r = run("find_data_tables.py", args, timeout=300)
+        try:
+            rep = json.loads(Path(tmp).read_text())
+        except (OSError, ValueError):
+            return dict(error="find_data_tables.py wrote no report", rc=r["rc"], stderr=r["stderr"][-800:], text=r["stdout"][-800:])
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+    def hexed(run_):
+        out = dict(run_)
+        for k in ("va", "file_offset"):
+            if isinstance(out.get(k), int):
+                out[k] = hex(out[k])
+        for k in ("refs", "refs_plus4"):
+            out[k] = [hex(x) if isinstance(x, int) else x for x in out.get(k) or []]
+        return out
+
+    runs = rep.get("runs") or []
+    matched = [hexed(x) for x in runs if x.get("matches")]
+    out = dict(elf=rep.get("elf"), files=rep.get("files"), runs_total=len(runs), matched=matched,
+               unmatched=len(runs) - len(matched),
+               magic=[hexed(x) if isinstance(x, dict) else x for x in rep.get("magic") or []], rc=r["rc"])
+    if include_unmatched:
+        out["unmatched_runs"] = [hexed(x) for x in runs if not x.get("matches")][:60]
+    if not sizes:
+        out["note"] = "no sizes given: no run can be matched to a file; pass the ISO or the extracted directory"
+    return out
 
 
 # ---------------------------------------------------------------- name
@@ -1257,6 +1312,36 @@ def cw_data(addr: str, span: str = "0x40", unit: str | None = None) -> dict[str,
     return dict(text=r["stdout"], rc=r["rc"], stderr=r["stderr"][-600:] if r["rc"] not in (0, 1) else "")
 
 
+@server.tool(annotations=READ_ONLY, description="Segments of the target (the manifest's segment_map: an object map, "
+             "inferred for a stripped title) against its ledger, in any lane. Without segment: coverage per in-scope segment (matched/total functions "
+             "and bytes). With segment (an id from the map): its evidence, the files holding its matched functions, and its "
+             "unmatched functions easiest first: the work list for a worker that owns the segment. domain filters, "
+             "min_left hides segments with fewer unmatched functions, include_out_of_scope lists donor and asm "
+             "segments too. Read-only: writing tus into the manifest stays a CLI step (cw_verify.py segments --write-tus).")
+def target_segments(segment: str | None = None, unit: str | None = None, domain: str | None = None,
+                min_left: int | None = None, limit: int = 60, include_out_of_scope: bool = False) -> dict[str, Any]:
+    if TARGET is None:
+        return dict(error="no target manifest: point DECOMP_TARGET at a decomp-target/1 manifest with a segment_map")
+    args = ["segments", "--target", str(TARGET.path), "--limit", str(limit)]
+    for flag, val in (("--unit", unit), ("--domain", domain), ("--min-left", min_left)):
+        if val is not None:
+            args += [flag, str(val)]
+    if include_out_of_scope:
+        args.append("--all")
+    if segment:
+        args.append(segment)
+    r = run("cw_verify.py", args, timeout=120)
+    out = dict(text=r["stdout"], truncated=r.get("truncated", False), rc=r["rc"],
+               stderr=r["stderr"][-600:] if r["rc"] else "")
+    if out["truncated"]:                    # never lose the totals behind the display cap
+        full = (r.get("_out") or "").splitlines()
+        totals = [ln for ln in full if ln.startswith("total:")]
+        shown = len(r["stdout"].splitlines())
+        out.update(totals=totals[-1] if totals else None, rows_total=len(full), rows_shown=shown,
+                   note="list cut at the display cap: narrow it with domain, unit or min_left, or ask for one segment")
+    return out
+
+
 @server.tool(annotations=LOCAL_WRITE, description="CodeWarrior lane: judge every function a C file defines against the "
              "configured original with the target's mwccps2 contract (no sandbox, no budget: for a finished file or a "
              "calibration source). Addresses the original encodes for unknown names are harvested into the target's "
@@ -1285,12 +1370,24 @@ def cw_sweep_start(sources: list[str], tools: list[str] | None = None, flags: li
 # ---------------------------------------------------------------- resources and prompt
 
 @server.resource("kit://docs/{name}", name="kit docs", mime_type="text/markdown",
-                 description="Kit documents: playbook, toolchain-differences, corpus, codewarrior, sdk-archive, tools, mcp, history, games, readme")
+                 description="Kit documents: playbook, toolchain-differences, corpus, codewarrior, sdk-archive, tools, mcp, history, games, readme, bringup, cw-playbook")
 def doc_resource(name: str) -> str:
     rel = DOCS.get(name)
     if not rel:
         return f"unknown document {name!r}; one of {sorted(DOCS)}"
     return (KIT / "docs" / rel).resolve().read_text()
+
+
+@server.resource("kit://docs/games/{game}", name="game page", mime_type="text/markdown",
+                 description="One title's page under docs/games: what the binary is, what built it, what was "
+                             "measured, what is open. An unknown name returns the list of pages.")
+def game_resource(game: str) -> str:
+    pages = sorted(p.stem for p in (KIT / "docs" / "games").glob("*.md") if p.stem != "README")
+    if game.endswith(".md"):
+        game = game[:-3]
+    if game not in pages:
+        return f"unknown game page {game!r}; one of {pages}"
+    return (KIT / "docs" / "games" / f"{game}.md").read_text()
 
 
 @server.resource("kit://sandbox/{function}/card", name="sandbox card", mime_type="text/markdown",

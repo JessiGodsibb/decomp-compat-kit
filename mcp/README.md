@@ -45,15 +45,16 @@ the model never chooses them (the 2026-07-28 revision deprecates roots).
 | stage | tools |
 |---|---|
 | health | `doctor` |
-| identify | `identify_fingerprint`, `identify_unwrap`, `identify_overlays` |
+| identify | `identify_fingerprint`, `identify_unwrap`, `identify_overlays`, `identify_data_tables` |
 | name | `name_lookup`, `name_transfer_symbols`, `name_estimate_functions` |
-| triage | `triage_function`, `triage_unit` |
+| triage | `triage_function`, `triage_unit`, `target_segments` |
 | probe | `probe_toolchain_start` (job) |
 | verify | `verify_tu`, `verify_unit_start` (job), `job_status` |
 | match | `match_init`, `match_card`, `match_disasm`, `match_source`, `match_write_function`, `match_edit`, `match_check`, `match_verdict`, `match_best`, `match_patch`, `match_list` |
 | CodeWarrior lane | `cw_init`, `cw_disasm`, `cw_data`, `cw_write`, `cw_check`, `cw_verdict`, `cw_best`, `cw_verify_file`, `cw_sweep_start` (job) |
 
 Resources: `kit://docs/{playbook|cw-playbook|bringup|toolchain-differences|corpus|codewarrior|sdk-archive|tools|mcp|history|games|readme}`,
+`kit://docs/games/{game}` (one title's page; an unknown name lists them),
 `kit://sandbox/{function}/card`, `kit://sandbox/{function}/budget`.
 Prompt: `match_one_function(function, ceiling)`, the stock-lane worker brief.
 
@@ -367,6 +368,18 @@ what was added:
   **`name_estimate_functions`** wraps `find_functions.py` (a function table
   for a stripped image, the link-map sketch, a control against transfer TSVs).
   Both return summaries, never the rows.
+- **`identify_data_tables`** wraps `find_data_tables.py`: container indexes
+  compiled into a boot executable (monotonic u32 runs matched to an image's or
+  a directory's file sizes), the code that forms each table's address (its
+  loaders), and embedded format magics. Matched runs come back in full,
+  unmatched ones as a count.
+- **`target_segments`** wraps `cw_verify.py segments` for any lane: coverage
+  per segment of the manifest's `segment_map` against its `ledger`, or one
+  segment's evidence and its unmatched functions easiest first (a worker's
+  work list). Read-only; writing `tus` stays a CLI step.
+- **`kit://docs/games/{game}`** serves one title's page, so a worker reads
+  what is known about its game (contract, layout, open questions) without the
+  whole index.
 - **The CodeWarrior lane.** With `DECOMP_TARGET` naming a manifest whose
   contract has `"kind": "mwccps2"`, `cw_init` opens a sandbox for one function,
   `cw_disasm` shows the original, `cw_data` the block of data around an address, `cw_write` replaces the sandbox's one source

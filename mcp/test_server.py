@@ -6,6 +6,7 @@ report. Run: .venv/bin/python -I mcp/test_server.py"""
 import importlib.util
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -426,6 +427,61 @@ class WildArmsLessons(unittest.TestCase):
     def test_new_docs_are_served(self):
         self.assertIn("find_overlays.py", server.doc_resource("bringup"))
         self.assertIn("mwccps2", server.doc_resource("cw-playbook"))
+
+    def test_game_pages_are_served(self):
+        self.assertIn("SLUS_212.92", server.game_resource("wild-arms-4"))
+        self.assertIn("SLUS_212.92", server.game_resource("wild-arms-4.md"))
+        self.assertIn("unknown game page", server.game_resource("../README"))
+        self.assertIn("wild-arms-4", server.game_resource("nope"))
+
+    def test_instructions_carry_the_wave_rules(self):
+        text = server.server.instructions if hasattr(server.server, "instructions") else ""
+        if text:
+            self.assertIn("target_segments", text)
+            self.assertIn("identify_data_tables", text)
+
+    def test_identify_data_tables_finds_a_sector_table(self):
+        fp = kit_tool("fingerprint_elf")
+        table = b"".join(struct.pack("<I", v) for v in (0, 2, 2, 5, 9, 14, 20, 27, 35, 44, 54, 65, 77, 90, 104, 119, 135, 152))
+        elf = bytearray(fp.build_elf(fp.SQ_PROLOGUE * 2 + b"\0" * 16 + table, comment=b"x\0"))
+        d = Path(tempfile.mkdtemp(prefix="dt-"))
+        (d / "BOOT.ELF").write_bytes(bytes(elf))
+        disc = d / "disc"
+        disc.mkdir()
+        (disc / "PACK.BIN").write_bytes(b"\0" * (153 * 2048))
+        out = server.identify_data_tables(str(d / "BOOT.ELF"), sizes=str(disc), xref=False, magic=["RXWS"])
+        self.assertEqual(out["rc"], 0, out)
+        self.assertEqual(len(out["matched"]), 1, out)
+        self.assertTrue(out["matched"][0]["va"].startswith("0x"))
+        self.assertIn("PACK.BIN", json.dumps(out["matched"][0]["matches"]))
+        self.assertIn("note", server.identify_data_tables(str(d / "BOOT.ELF"), xref=False))
+
+    def test_target_segments_reads_the_map(self):
+        vd = kit_tool("verify_decomp")
+        d = Path(tempfile.mkdtemp(prefix="seg-"))
+        (d / "segment-map.json").write_text(json.dumps(dict(segments=[
+            dict(id="main/seg001", unit="main", start="0x100000", end="0x100100", name="boot", domain="boot",
+                 in_scope=True, lane="cw", boundary_confidence="high", function_count=2)])))
+        (d / "symbols.csv").write_text("binary,name,va,size,type,bind\nX,func_00100000,0x100000,64,FUNC,GLOBAL\n"
+                                       "X,func_00100040,0x100040,192,FUNC,GLOBAL\n")
+        (d / "matched.tsv").write_text("# unit\taddr\tfunction\tbytes\tsource\tlane\tverified\n"
+                                       "main\t0x100000\tfunc_00100000\t64\ta.c\tcw\t2026-12-01\n")
+        (d / "t.json").write_text(json.dumps(dict(schema="decomp-target/1", name="t", game_dir=".",
+                                                  units=dict(main=dict(binary="X")), symbols="symbols.csv",
+                                                  segment_map="segment-map.json", ledger="matched.tsv", tus=[])))
+        with mock.patch.object(server, "TARGET", None):
+            self.assertIn("error", server.target_segments())
+        with mock.patch.object(server, "TARGET", vd.Target(d / "t.json")):
+            out = server.target_segments()
+            self.assertEqual(out["rc"], 0, out)
+            self.assertIn("main/seg001", out["text"])
+            one = server.target_segments("seg001")
+            self.assertEqual(one["rc"], 0, one)
+            self.assertIn("func_00100040", one["text"])
+            with mock.patch.object(server, "TEXT_LIMIT", 40):
+                cut = server.target_segments()
+            self.assertTrue(cut["truncated"])
+            self.assertTrue(cut["totals"].startswith("total: 1/2 functions"), cut)
 
 
 class SandboxImage(unittest.TestCase):

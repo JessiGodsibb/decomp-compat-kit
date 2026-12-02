@@ -107,7 +107,11 @@ stored and checks them against the boot executable, and
 `name_estimate_functions` makes the function table a stripped image lacks and
 says which address runs each compiler built. Both return what the tools
 measured, with the weak rows marked as such; `BRINGUP.md` is the order to use
-them in.
+them in. Two followed on 2026-12-01: `identify_data_tables` finds the container
+indexes compiled into the executable (and so the file layer's loaders), and
+`target_segments` turns a segment map into per-segment coverage and a work list
+per worker, for any compiler lane. Each title's page is served as
+`kit://docs/games/<game>`.
 
 And a function CodeWarrior built is no longer outside what the kit can judge.
 The `cw_*` tools are the same loop as `match_*` with `mwccps2` as the
