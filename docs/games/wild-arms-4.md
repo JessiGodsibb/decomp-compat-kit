@@ -34,10 +34,10 @@ the register-clearing `crt0` of that SDK.
 **Contract** (`cw30b38-O4p` in the manifest): `mwccps2` 3.0 build 38 from the
 decomp.me compiler archive (`mwcps2-3.0b38-030307`), `-O4,p -fl
 divbyzerocheck`, R3.04's `PREFIX_PS2.h`, `--as-of 2002-06-01` with R3.04's
-evaluation `license.dat` copied beside it. 248 functions `IDENTICAL` with
-every relocation resolved (ledger `matched.tsv`, 2026-11-30): the sixteen
-seeds, both loops among them, 116 from the second wave and 116 from the third
-(below).
+evaluation `license.dat` copied beside it. 342 functions `IDENTICAL` with
+every relocation resolved (ledger `matched.tsv`, re-verified 2026-12-01): the
+sixteen seeds, both loops among them, 116 from the second wave, 116 from the
+third and 94 from the fourth (below).
 
 How it was found. R3.04 (build 22) reproduced fourteen straight-line seeds and
 neither loop: it fills a delay slot the original leaves empty (`0x20B220`) and
@@ -65,7 +65,11 @@ for float-to-int where the game has `cvt.w.s`.
 ## Layout (measured with `find_functions.py`)
 
 5,245 functions estimated; of 431 whose address and size a Xenosaga donor
-supplies, 411 starts and 405 sizes agree.
+supplies, 411 starts and 405 sizes agree. The table is the save-style
+measurement; the segment map (below) corrected three of its labels:
+`0x126918`-`0x13e880` is the studio's RX middleware (727 functions), not
+libm/libgcc, which end at `0x126918`; `0x2244b0` is the SDPR2 middleware; and
+text ends at `0x2a0780`, so the last row is mostly data.
 
 | address run | save style | framed | bytes | what it is |
 |---|---|---:|---:|---|
@@ -136,6 +140,31 @@ global the original reaches through `lui` is never a lone scalar. The card
 now says so, lists absolute data (it listed only `$gp` data), and shows
 names other sandboxes gave the same address.
 
+## The fourth wave and the segment map (2026-12-01)
+
+**Segment map.** No symbols and no section headers, so object boundaries were
+inferred from five angles (data-order link constraints, call-graph locality,
+library identification, overlay structure, strings), merged, and attacked by
+two critics (35 findings, 8 must-fix applied), with Xenosaga's `tu-build.json`
+as the shape model. Result (`decomp/config/segment-map.json`, named by the
+manifest's `segment_map`): 440 segments, 162 in main (112 game CodeWarrior, 30
+RX/SDPR2 middleware in ee-gcc, 17 donor libraries, 3 asm/blob) and 277 overlay
+units, one per record. Of the 112 game boundaries 22 are high confidence, 42
+medium, 48 low; median segment 26 functions. Inferred sections:
+`.data 0x2a0780-0x2e7680`, `.rodata` to `0x446000`, `.sdata`/`.sbss` to
+`0x446600`, `.bss` to `0x563c80`. The map is a hypothesis that matching
+settles: a function that matches only with a `static` helper or a file-local
+global puts two functions in one segment.
+
+**Fourth wave**, the first with one segment per worker (engine_core
+seg045-053 and movie seg159, work lists from `cw_verify.py segments SEG`):
+94 of 105 identical, mediums included, most in one or two forms; 342 Tier A
+and 176 names in the address file. Open: 4 hand-written (`0x1523F0`,
+`0x155280`, `0x155310`, `0x155330`: trapping `add`, MMI) and 7 near misses
+(`0x153D70`, `0x153DF0` size by 5 words; `0x15C660` registers; `0x154C80` a
+23-word reorder; `0x15C3B0` needs a `sync`; `0x15C8F8` and `0x15C9B8` look like
+ee-gcc code, so seg052 probably splits at `0x15C8F8`).
+
 ## What the kit learned here
 
 - **Records are not files.** 306 overlay records sit inside four data files;
@@ -163,6 +192,16 @@ names other sandboxes gave the same address.
   pattern before it cost anyone a form.
 - **The runner spent 40 of 50 seconds starting Wine to translate paths**;
   `cw_run.py` now computes them when `Z:` maps to `/`.
+- **A segment is a better work unit than a function list.** One worker per
+  segment kept names and structs consistent inside the file and took mediums
+  at almost the easy rate (94 of 105, against 116 of 120 easy-only); the
+  integrator still has to unify names across workers.
+- **A near miss can be a boundary finding**: two functions in a CodeWarrior
+  segment that resist every form and read like ee-gcc output are evidence the
+  segment ends before them, not a matching failure. Feed it back to the map.
+- **Long workflows die with the machine**: sleep killed the integrator once.
+  Reset `src/` and resume the workflow (worker results come from its cache)
+  rather than rerunning the wave.
 - **`nop; nop` before `div.s` is not only SCE gcc**: the 64 battle-demo
   overlays have `sq` prologues and 252 of 315 `div.s` padded that way. R3.04
   does not emit it at `-O0`, `-O2` or `-O4`. Unexplained.
@@ -185,6 +224,11 @@ server and the agents (`../TOOLS.md`, "The CodeWarrior lane").
 ## Open
 
 - b38 against b50/b52: a function that separates them.
+- An ee-gcc contract for the RX/SDPR2 middleware (gcc release and `-G`: the RX
+  glue uses `-G` above 0), so the 30 in-scope middleware segments can be judged.
+- Segment tooling the plan asks for: `tus` written into the manifest from the
+  map, a per-segment gate, `init --segment` sandboxes, a template-copy
+  detector (seg106-109 and seg118-122 look copied).
 - An unstripped SDK 3.0.0 donor for the Sony runs.
 - Overlays: function tables per record (their entry points are the pointers in
   the main program's data) and a first matched overlay function.
@@ -254,6 +298,17 @@ reading belongs to the next name: sys `0x00020000` (/sys/, .bin), fldchr..status
 directory, the high half the extension, both matching the disc. The flag means "find
 this file at start-up": zero for sys, batch, stgobj, stgout, btlkar, grdvoice, exfile
 and wa4bgm; fldvoice is flagged although it is not on the disc.
+
+**Proven in the running game (PCSX2 2.9, over PINE).** The ELF tables are the
+live ones: the file kit rebuilt STGMAP, moved it to the end of the disc and
+rewrote its sector table at file `0x1c9d54`, and the game loaded the patched
+map 442 from the new place. Recoloured terrain textures showed on the title
+screen; a replaced voice (1000) and a new music index were found in RAM. The
+u32 at `0x44612c` points to the loaded map's CMP (a current-map pointer worth a
+name). PINE lessons for anyone checking RAM this way: one client at a time;
+continuous polling or one 32 MB read during play kills the socket while the
+game runs on, so read 1 MB chunks on fresh connections and poll every few
+seconds.
 
 ### What the kit learns from a file-extraction pass
 
