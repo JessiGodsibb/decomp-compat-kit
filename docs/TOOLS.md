@@ -643,9 +643,9 @@ file only.
   tooling failure. `init` writes a card (frame, callees, `$gp` data, strings)
   and refuses a name without an address or a size.
 
-Measured on Wild Arms 4 (2026-11-28): fourteen functions Tier A under R3.04 at
-`-O4,p -fl divbyzerocheck`, six data addresses harvested without a conflict,
-about 13 seconds per check. `self-test` (24 checks) builds a CodeWarrior-shaped
+Measured on Wild Arms 4: fourteen functions Tier A under R3.04 on 2026-11-28;
+after the release sweep pinned 3.0 build 38, 342 Tier A and 176 harvested
+addresses by 2026-12-01, 1 to 5 seconds per check. `self-test` (24 checks) builds a CodeWarrior-shaped
 object in memory and needs no compiler. The card `init` writes lists the
 argument registers the function reads and those still untouched at its first
 call (the bytes cannot show whether such a register was passed on: the same

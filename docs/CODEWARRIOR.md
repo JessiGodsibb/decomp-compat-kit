@@ -285,8 +285,8 @@ compiler, not a proof.
   adapter: a CodeWarrior *project* could be compiled by SN's `ccpsx`, so the
   IDE on a studio's machines proves nothing; the `.comment` names the compiler.
 
-**Measured on PS2 binaries since** (the fourteen Wild Arms 4 functions `cw_verify.py`
-reproduced, `docs/CODEWARRIOR-PLAYBOOK.md`): strings go to `.data` unless an
+**Measured on PS2 binaries since** (the 342 Wild Arms 4 functions `cw_verify.py`
+reproduced by 2026-12-01, `docs/CODEWARRIOR-PLAYBOOK.md`): strings go to `.data` unless an
 option says otherwise; an object has one `.text` section per function, aligned
 to 16, with REL relocations and a `.mwcats` record each; a 4-byte external is
 addressed through `$gp` at the default small-data threshold; `-fl
@@ -329,12 +329,14 @@ command-line Win32 compiler, and `tools/cw_run.py` runs it on this Mac through
 the Game Porting Toolkit Wine (or the kit's docker image): it compiles, and its
 prologues are the `sq`/16 shape of the corpus. The judged lane followed on
 2026-11-28: `tools/cw_verify.py` compiles with it, resolves relocations and
-compares, and reproduced fourteen Wild Arms 4 functions under R3.04
-(`docs/games/wild-arms-4.md`). `match_kit.py` and `verify_decomp.py` still
+compares, and reproduced fourteen Wild Arms 4 functions under R3.04; a sweep
+of the archived 3.0-line releases then pinned the title to 3.0 build 38, under
+which 342 functions were Tier A by 2026-12-01 (`docs/games/wild-arms-4.md`). `match_kit.py` and `verify_decomp.py` still
 compile with ee-gcc and cover the ee-gcc minority of a CodeWarrior title (414 of
 2,514 prologues in SH2's main executable, 1,844 of 5,523 in Yakuza's
 `MAIN.BIN`, the Sony and CRI libraries); the address runs of that minority come
 from `find_functions.py`. What the three staged releases cannot do is name the
-build of a later title: Wild Arms 4's loops need a neighbouring build. Of the three things this file said to
+build of a later title: Wild Arms 4's loops needed a neighbouring build (3.0
+build 38 from the decomp.me archive), so sweep releases, not only flags. Of the three things this file said to
 look for first, two are now in hand (the plugin versions and the version-3
 writer); the PS2 runtime has no `_psstart`, it links Sony's `crt0.s`.

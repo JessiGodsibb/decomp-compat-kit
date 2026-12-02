@@ -388,8 +388,9 @@ claude mcp add --scope user ps2decomp-wa4 \
   -- KIT/.venv/bin/python KIT/mcp/server.py
 ```
 
-Measured outside the server with the same tool (`cw_verify.py`): fourteen
-functions Tier A, about 13 seconds per check. Not yet exercised over stdio: the
+Measured outside the server with the same tool (`cw_verify.py`) on Wild Arms
+4: 342 functions Tier A under 3.0 build 38 (2026-12-01), 1 to 5 seconds per
+check (13 under R3.04). Not yet exercised over stdio: the
 `cw_*` tools and the two new identify/name tools have unit tests
 (`mcp/test_server.py`, 36 tests, no docker, no Wine) and no live client run.
 

@@ -315,6 +315,25 @@ continuous polling or one 32 MB read during play kills the socket while the
 game runs on, so read 1 MB chunks on fresh connections and poll every few
 seconds.
 
+**Formats that type the code.** What the file kit decoded (its
+`docs/FORMATS.md`), listed by the code that must read it; each is a struct a
+segment can declare instead of guessing from register traffic:
+
+| data | layout the code reads | where the reader should be |
+|---|---|---|
+| offset-table archive (most container entries) | header of 0x20, 0x200 or 0x800 bytes of u32 member offsets, the first equal to the header size; members 16-byte aligned | every loader after the sector read |
+| empty slots | a copy of an earlier header with its first bytes overwritten by `a\r\n`; the game never reads them | |
+| `CMP 1.00` collision (map slot 1) | `u16` vertices, `u16` n, `u32` triangles, `u32` tree nodes, two pointers at `+0x14` filled in at run time; `{f32 x,y,z,1}` vertices; 0x30-byte triangles (normal, three vertex and three edge indices, `u16` surface: low byte 1 floor, 4 wall, 8 ceiling); then a tree | field_map; the current-map pointer `0x44612c` points at one |
+| texture banks | header `0x20`, palette table, pixel table, count; 16-byte entries with format (0 8-bit indexed, 4 4-bit, 1 32-bit), width, height; indexed pixels pre-swizzled to upload as PSMCT32 | the GS upload code (field_gfx) |
+| map scene (slot 0) | an archive of about 60 nodes; meshes as VIF packets (`STCYCL 4,1`, V4-8 count, V3-32 positions, V4-16, V4-8 colours, V3-16 normals) | the VIF/DMA packet builders, COP2 routines |
+| `RXWS` bank | chunks `FORM` (0x1c-byte clip records: volume, pan, channels, rate, offset, size, loop), `FTXT` names, `BODY` PS-ADPCM | RX sound middleware (seg021-035) |
+| `XVAB` bank | `HEAD`, `TGIF`/`TGPG`/`TGSP` tones (SPU pitch, ADSR, sample offset), `SEIF`/`SEGP`/`SERQ`/`SESQ` sequences, `VELT`/`PANT`/`LFOT` curves | `rxsnd_xvab_bank` (seg023) |
+| `WA4BGM.DAT` | 99 songs of stereo PS-ADPCM interleaved every 16 bytes, indexed by `sBgmBank` | `rxsnd_bgm`, `rxsndstr_*` |
+| event scripts (STGEVTD) | built to run at a fixed address near `0x600000` (the first words are pointers there); a message is opcode `06`, ASCII text with control bytes (`11` new line, `12 10` page, `13 N` choice, `1b NN` colour, `1c` speaker, `1e NNNN` portrait), NUL | the script interpreter and the STGEVTP overlays at `0x6e0000` |
+| executable strings | 2,326 item, skill and battle-message strings from file `0x1a44a8` | menu, battle_core |
+| `SYS.BIN` | starts with four load addresses near `0x1e00100` | boot_main |
+| `MWo3` records | 0x40-byte header: magic, id, load address, text/data/bss sizes, static-initialiser range, 32-byte name | `find_overlays.py`, the game's own overlay loader |
+
 ### What the kit learns from a file-extraction pass
 
 - **A file kit's tables are the decomp's best data anchors.** A container index is
