@@ -174,6 +174,40 @@ Options seen in public CodeWarrior projects and worth a column in a sweep
 `-Cpp_exceptions off`. More than one project found two compilers or two flag
 sets inside one executable; sweep per region, not per game.
 
+## 7a. Find object boundaries before the waves: a segment map
+
+A stripped title has no section headers and no object list, and a matching
+wave wants one: a file per object is where statics, file-local data and
+consistent names live. On Wild Arms 4 boundaries were inferred from five
+independent angles, merged, then attacked by two critics:
+
+- **data-order link constraints**: each function's `.data`/`.rodata` use
+  follows link order, so a jump backwards in data order is a boundary;
+- **call-graph locality**: objects call mostly within themselves;
+- **library identification**: donors, banners, save style (§4) mark the
+  library runs outright;
+- **overlay structure**: which main functions overlays call in;
+- **strings**: source paths and subsystem words name domains.
+
+The result (440 segments; 22 high, 42 medium, 48 low-confidence game
+boundaries) also corrected the layout: a run the save style called libm was
+the studio's middleware, and text ended earlier than the program header
+said. Keep the map versioned and regenerable, name it in the manifest
+(`segment_map`), and treat it as a hypothesis that matching settles
+(`cw_verify.py segments` reads it; `../TOOLS.md`).
+
+## 7b. Use the data before the code: container tables
+
+A game that packs its data into a few big files compiles their indexes into
+the executable, and each index is read by its loader and nothing else.
+`find_data_tables.py` finds them by bytes and confirms them by code (the
+`lui`/`addiu` pairs that form the table's address); on Wild Arms 4 eleven
+tables named sixteen file-layer functions, the read queue and the file
+records with evidence a reviewer can check. A file-extraction kit for the
+same disc is the best partner a decomp has: its formats name the loaders, and
+patching a disc and watching it load in an emulator proves which tables are
+live.
+
 ## 8. Write the game down
 
 Three files make the work repeatable: the page under `docs/games/` (what the
@@ -207,6 +241,12 @@ project's own link gate, and until one exists nothing is "done", only Tier A.
 - Asserts embed `__LINE__` and a source path: line numbers can be code (a
   public Splashdown project's warning).
 - The R5900 has no `ddiv`/`ddivu`: words that decode to them are data.
+- File offsets and VAs differ by a segment's offset (`VA = file + 0xFDC00` on
+  Wild Arms 4): notes that mix them by a few hundred bytes cost a day. Write
+  both and the formula.
+- Checking RAM in PCSX2 over PINE: one client at a time; continuous polling or
+  one 32 MB read during play kills the socket while the game keeps running.
+  Read 1 MB chunks on fresh connections.
 - A download is a decision. Compilers and SDKs are not shipped with the kit and
   an agent does not fetch or run one on its own; it records the lead and the
   command, and the person decides.

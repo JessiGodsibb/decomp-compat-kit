@@ -59,6 +59,15 @@ that the commonest CodeWarrior frame walked through. Fourteen of the game's
 functions now compile byte for byte, and the one question the staged
 compilers cannot answer, which build, is written down as open.
 
+Two days later the build was answered by sweeping archived releases rather
+than flags (3.0 build 38: the loops that build 22 missed), and the lane ran as
+waves: ten workers, one integrator giving every object one name, an
+independent naming reviewer. By 2026-12-01 342 functions were Tier A, a
+440-segment map had replaced address ranges as the unit of work, and a file
+kit written in parallel had found the container tables in the executable,
+which named the file layer's loaders in an afternoon and were confirmed live by
+patching a disc and watching the game load from the moved container.
+
 ## Why
 
 A matching decomp's gate is the strongest claim in the field: rebuild the file,

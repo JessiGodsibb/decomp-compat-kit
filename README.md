@@ -84,7 +84,7 @@ was measured, which tools apply, what is open.
 | [Metal Gear Solid 3](docs/games/metal-gear-solid-3.md) (2004) | SCE ee-gcc 3.x | lead; zlib-stub boot ELF unwrapped byte-exact |
 | [Silent Hill 2](docs/games/silent-hill-2.md) (2001) | Metrowerks CodeWarrior for PS2 | identified; 54 overlay records read; compiler runs, no judged lane yet |
 | [Yakuza](docs/games/yakuza.md) (2006) | Metrowerks CodeWarrior for PS2 | identified; whole game is one overlay record behind a loader |
-| [Wild Arms 4](docs/games/wild-arms-4.md) (2005) | Metrowerks CodeWarrior for PS2, R3.04 generation | fourteen functions proven under `mwccps2`; 284 overlay ids mapped; brought up from a bare disc with this kit |
+| [Wild Arms 4](docs/games/wild-arms-4.md) (2005) | Metrowerks CodeWarrior for PS2 3.0 build 38 | 342 functions proven under `mwccps2` (Tier A); 440-segment map; 284 overlay ids mapped; brought up from a bare disc with this kit |
 
 The measured table across all eight is [`docs/CORPUS.md`](docs/CORPUS.md). Three
 rules it forced: vendor strings before the register census (CodeWarrior saves

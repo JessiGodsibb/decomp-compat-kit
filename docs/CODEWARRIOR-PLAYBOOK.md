@@ -209,7 +209,31 @@ project's own claim.
   option at all. A sweep uses one prefix header for every release and names
   files a release could not compile.
 
-## 6. Costs measured
+## 6. Running waves
+
+What four waves on Wild Arms 4 settled about organising the work (the
+orchestrator agent carries the same rules):
+
+- **The shape that works**: ten workers in parallel, then one integrator, then
+  an independent naming reviewer, then a fix pass, then the orchestrator lands
+  the address file and reruns `check --ledger`. Integration is not optional:
+  workers name one global several ways (`0x446108` five ways in wave 2), and
+  only the integrator can merge them.
+- **One segment per worker beats a function list.** Wave 4 gave each worker a
+  segment (`cw_verify.py segments SEG` is the work list, easiest first):
+  names and structs stay consistent inside the file, statics and file-local
+  data are possible, and mediums matched at almost the easy rate (94 of 105).
+- **`IDENTICAL-MASKED` is not final** until the names land: three wave-3
+  results broke when their names got addresses (§3, the member offset).
+- **A stubborn near miss can be a boundary finding.** Two functions inside a
+  CodeWarrior segment that resist every form and read like ee-gcc output say
+  the segment ends before them; feed that to the segment map instead of
+  spending forms.
+- **Long runs die with the machine.** A laptop that sleeps kills a running
+  workflow; reset the working sources and resume the workflow so finished
+  worker results come from its cache, instead of rerunning the wave.
+
+## 7. Costs measured
 
 | | |
 |---|---|
@@ -217,6 +241,7 @@ project's own claim.
 | a sweep cell (two files) | about 30 s |
 | five seed functions, C written once from the disassembly | 0 of 5 at `-O2`; 5 of 5 once the contract was right (level 3 or 4, the divide check, the R3.04 compiler), with no change to the C |
 | a second batch of eight | 6 of 8 on the first check; the two misses are §4 |
+| fourth wave: one segment per worker (nine engine segments and one movie segment), mediums included | 94 of 105 identical, most in one or two forms; 4 hand-written assembly, 7 near misses (two probably ee-gcc, a boundary finding) |
 | third wave: the next 120, with the improved card (absolute data, the small-data note, landed names) | 116 identical, 1.16 forms per match (wave 2: 1.45), 89 % on the first form (65 %), no form lost to small data; 2 hand-written assembly refused at `init`, 1 newlib function, 1 open |
 | second wave: 120 straight-line functions, ten workers of twelve, ceiling 12 forms | 115 identical (33 Tier A at once, the rest Tier B on names), 3 hand-written assembly, 2 open; about 950 k tokens, 15 minutes wall clock; most lost forms were the small-data rule |
 | three workers on the `cw-matcher` brief (general-purpose subagents, not the tiered models of `roles.json`), one function each: 13, 22 and 22 instructions | 3 of 3 on the first form; 71 k to 86 k tokens and 3 to 4 minutes per function, most of it reading the callees |

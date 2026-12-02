@@ -226,9 +226,14 @@ server and the agents (`../TOOLS.md`, "The CodeWarrior lane").
 - b38 against b50/b52: a function that separates them.
 - An ee-gcc contract for the RX/SDPR2 middleware (gcc release and `-G`: the RX
   glue uses `-G` above 0), so the 30 in-scope middleware segments can be judged.
-- Segment tooling the plan asks for: `tus` written into the manifest from the
-  map, a per-segment gate, `init --segment` sandboxes, a template-copy
+- Segment tooling the plan asks for (`segments --write-tus` already writes the
+  map into the manifest's `tus`): a per-segment gate that requires every
+  function in the range to be present and judged, `init --segment` sandboxes
+  holding the segment's matched functions and statics, and a template-copy
   detector (seg106-109 and seg118-122 look copied).
+- Overlays: per-record function tables, deduplicated by masked hash (1,318
+  functions, 795 distinct after masking), then a first matched overlay
+  function.
 - An unstripped SDK 3.0.0 donor for the Sony runs.
 - Overlays: function tables per record (their entry points are the pointers in
   the main program's data) and a first matched overlay function.

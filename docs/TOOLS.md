@@ -98,6 +98,25 @@ each distinct record to `DIR/<load address>/<name>` with an `index.tsv`.
 Measured on Wild Arms 4: 306 records, 278 distinct, the rule holds for 278 of
 278, six slots without a record, 12 seconds for a 4.5 GB image.
 
+## Data tables: `find_data_tables.py`
+
+```sh
+tools/find_data_tables.py SLUS_xxx.xx --sizes GAME.iso --xref --text 0x100000:0x2a20a8 \
+    --magic RXWS --matched [--json out.json]
+tools/find_data_tables.py --self-test
+```
+
+Finds container indexes compiled into a boot ELF: runs of non-decreasing u32
+words that start at 0, matched against an ISO's (or a directory's) file sizes
+(last entry equals the sector count or one less, or the byte size), with
+`--xref` the code that forms each run's address (the table and table + 4 a
+`t[i+1] - t[i]` loader forms), and with `--magic` every aligned four-character
+tag (an embedded sound bank). A monotonic run alone is common data; the size
+match and the code references make it an index, and its loader is then named.
+It does not see u16 tables, (offset, size) pairs, or indexes built at run
+time. On Wild Arms 4 it lists eleven tables and their loaders in 0.3 s
+(`games/wild-arms-4.md`).
+
 ## Search: `find_symbols.py`
 
 ```sh

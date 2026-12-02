@@ -15,7 +15,7 @@ summary is `../CORPUS.md`.
 | [Metal Gear Solid 3](metal-gear-solid-3.md) | SLUS_209.15 | 2004 | SCE ee-gcc 3.x | fingerprint lead; boot ELF is a zlib stub, unwrapped byte-exact |
 | [Silent Hill 2](silent-hill-2.md) | SLUS_202.28 | 2001 | Metrowerks CodeWarrior for PS2 | compiler identified; 54 overlay records read; CodeWarrior compiler now runs, no judged lane yet |
 | [Yakuza](yakuza.md) | SLUS_213.48 | 2006 | Metrowerks CodeWarrior for PS2 | compiler identified; whole game is one overlay record behind a loader |
-| [Wild Arms 4](wild-arms-4.md) | SLUS_212.92 | 2005 | Metrowerks CodeWarrior for PS2 (R3.04 generation) | **proven** for fourteen functions (Tier A under `mwccps2` 3.0 build 22, `-O4,p -fl divbyzerocheck`); 284 overlay ids mapped; the exact build is open; the bring-up pipeline and the CodeWarrior lane were built on it |
+| [Wild Arms 4](wild-arms-4.md) | SLUS_212.92 | 2005 | Metrowerks CodeWarrior for PS2 3.0 build 38 | **proven**: 342 functions Tier A under `mwccps2` 3.0 build 38, `-O4,p -fl divbyzerocheck` (re-verified 2026-12-01); 440-segment map; 284 overlay ids mapped; container tables found with a file kit; the bring-up pipeline and the CodeWarrior lane were built on it |
 
 Three compiler families, and the kit now judges two of them: SCE ee-gcc 2.96
 (`verify_decomp.py`, `match_kit.py`) and CodeWarrior for PS2 (`cw_verify.py`,
